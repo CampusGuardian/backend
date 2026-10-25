@@ -1,0 +1,31 @@
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import pinoHttp from "pino-http";
+import { env, corsOrigins } from "./config/env";
+import { logger } from "./lib/logger";
+import { errorHandler, notFound } from "./lib/errors";
+import { deviceRoutes } from "./routes/deviceRoutes";
+
+export const app = express();
+
+app.disable("x-powered-by");
+app.use(helmet());
+app.use(cors({ origin: corsOrigins, credentials: true }));
+app.use(express.json({ limit: "32kb" }));
+app.use(pinoHttp({ logger }));
+
+app.get("/health", (_req, res) => res.json({ status: "ok" }));
+app.get("/ready", async (_req, res) => {
+  const mongoose = await import("mongoose");
+  const ready = mongoose.default.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "not_ready", mongo: ready ? "connected" : "disconnected" });
+});
+
+app.get(env.API_PREFIX, (_req, res) => {
+  res.json({ name: "Campus Guardian API", apiVersion: "v1", contractVersion: "1.0.0" });
+});
+app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
+
+app.use(notFound);
+app.use(errorHandler);
