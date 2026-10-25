@@ -1,0 +1,39 @@
+import "dotenv/config";
+import { z } from "zod";
+
+const envSchema = z.object({
+  NODE_ENV: z
+    .enum(["development", "test", "production"])
+    .default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  API_PREFIX: z.string().default("/api/v1"),
+  MONGODB_URI: z
+    .string()
+    .min(1)
+    .default("mongodb://localhost:27017/campus_guardian"),
+  JWT_ACCESS_SECRET: z
+    .string()
+    .min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
+  JWT_ACCESS_TTL: z.string().default("15m"),
+  CORS_ORIGINS: z
+    .string()
+    .default("http://localhost:3000,http://localhost:8081"),
+  MQTT_URL: z.string().default("mqtt://192.168.137.1:1883"),
+  MQTT_USERNAME: z.string().optional().default(""),
+  MQTT_PASSWORD: z.string().optional().default(""),
+  MQTT_CLIENT_ID: z.string().default("cg-backend"),
+  MQTT_PROTOCOL_VERSION: z.coerce
+    .number()
+    .int()
+    .refine(
+      (v) => v === 4 || v === 5,
+      "MQTT_PROTOCOL_VERSION must be 4 (MQTT 3.1.1) or 5 (MQTT 5)",
+    )
+    .default(4),
+  MQTT_TOPIC_ROOT: z.string().default("cg/+/+/+/+/telemetry"),
+});
+
+export const env = envSchema.parse(process.env);
+export const corsOrigins = env.CORS_ORIGINS.split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
