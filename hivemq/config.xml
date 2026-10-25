@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hivemq>
+    <listeners>
+        <tcp-listener>
+            <port>1883</port>
+            <bind-address>192.168.137.1</bind-address>
+        </tcp-listener>
+    </listeners>
+</hivemq>
