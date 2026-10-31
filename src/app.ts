@@ -1,11 +1,16 @@
+// @ts-ignore - this package patches Express 4 async route error propagation at runtime.
+import "express-async-errors";
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
 import pinoHttp from "pino-http";
+import cookieParser from "cookie-parser";
+import rateLimit from "express-rate-limit";
 import { env, corsOrigins } from "./config/env";
 import { logger } from "./lib/logger";
 import { errorHandler, notFound } from "./lib/errors";
 import { deviceRoutes } from "./routes/deviceRoutes";
+import { authRoutes } from "./routes/authRoutes";
 
 export const app = express();
 
