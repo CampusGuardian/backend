@@ -8,9 +8,9 @@ async function main() {
   const password = process.env.BOOTSTRAP_ADMIN_PASSWORD?.trim();
   const displayName =
     process.env.BOOTSTRAP_ADMIN_NAME ?? "Campus Guardian Administrator";
-  if (!email || !password || password.length < 14) {
+  if (!email || !password || password.length < 8) {
     throw new Error(
-      "Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD (minimum 14 characters) before running this one-time command.",
+      "Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD (minimum 8 characters) before running this one-time command.",
     );
   }
   await mongoose.connect(env.MONGODB_URI);

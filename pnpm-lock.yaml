@@ -181,6 +181,12 @@ importers:
       express:
         specifier: ^4.21.2
         version: 4.22.3
+      express-async-errors:
+        specifier: ^3.1.1
+        version: 3.1.1(express@4.22.3)
+      express-rate-limit:
+        specifier: ^7.5.0
+        version: 7.5.1(express@4.22.3)
       helmet:
         specifier: ^8.0.0
         version: 8.3.0
@@ -973,6 +979,17 @@ packages:
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
+
+  express-async-errors@3.1.1:
+    resolution: {integrity: sha512-h6aK1da4tpqWSbyCa3FxB/V6Ehd4EEB15zyQq9qe75OZBp0krinNKuH4rAY+S/U/2I36vdLAUFSjQJ+TFmODng==}
+    peerDependencies:
+      express: ^4.16.2
+
+  express-rate-limit@7.5.1:
+    resolution: {integrity: sha512-7iN8iPMDzOMHPUYllBEsQdWVB6fPDMPqwjBaFrgr4Jgr/+okjvzAy+UHlYYL/Vs0OsOrMkwS6PJDkFlJwoxUnw==}
+    engines: {node: '>= 16'}
+    peerDependencies:
+      express: '>= 4.11'
 
   express@4.22.3:
     resolution: {integrity: sha512-Bdcs4+3qlpVlx2NRn6fgX2Ue2/gGRaPeawebgclM0ERSCqDpA+owF1fdPwjJUTAJWMTuAaxjDf+hzb0/4eKvvw==}
@@ -2127,6 +2144,14 @@ snapshots:
   events@3.3.0: {}
 
   expect-type@1.4.0: {}
+
+  express-async-errors@3.1.1(express@4.22.3):
+    dependencies:
+      express: 4.22.3
+
+  express-rate-limit@7.5.1(express@4.22.3):
+    dependencies:
+      express: 4.22.3
 
   express@4.22.3:
     dependencies:
