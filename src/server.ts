@@ -7,6 +7,9 @@ import { refreshDeviceHealth } from "./services/deviceHealthService";
 import { Device } from "./models/Device";
 import { Telemetry } from "./models/Telemetry";
 import { DeviceHealthEvent } from "./models/DeviceHealthEvent";
+import { DeviceConfiguration } from "./models/DeviceConfiguration";
+import { CommandJob } from "./models/CommandJob";
+import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
   await mongoose.connect(env.MONGODB_URI);
@@ -16,9 +19,16 @@ async function main() {
     Device.init(),
     Telemetry.init(),
     DeviceHealthEvent.init(),
+    DeviceConfiguration.init(),
+    CommandJob.init(),
   ]);
   logger.info("Core device and telemetry indexes ready");
   startMqtt();
+  const commandTimer = setInterval(() => {
+    void retryPendingCommands().catch((err) =>
+      logger.error({ err }, "Command retry scheduler failed"),
+    );
+  }, 5000);
   const healthTimer = setInterval(() => {
     void refreshDeviceHealth(
       env.DEVICE_STALE_AFTER_SECONDS,
@@ -32,6 +42,8 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "Shutdown started");
+    clearInterval(healthTimer);
+    clearInterval(commandTimer);
     server.close();
     await stopMqtt();
     await mongoose.disconnect();

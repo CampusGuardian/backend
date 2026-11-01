@@ -12,6 +12,7 @@ import { errorHandler, notFound } from "./lib/errors";
 import { deviceRoutes } from "./routes/deviceRoutes";
 import { authRoutes } from "./routes/authRoutes";
 import { registryRoutes } from "./routes/registryRoutes";
+import { configurationRoutes } from "./routes/configurationRoutes";
 
 export const app = express();
 
@@ -51,6 +52,7 @@ app.use(
 );
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
+app.use(`${env.API_PREFIX}`, configurationRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

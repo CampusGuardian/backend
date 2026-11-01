@@ -31,12 +31,20 @@ const envSchema = z.object({
     )
     .default(4),
   MQTT_TOPIC_ROOT: z.string().default("cg/+/+/+/+/telemetry"),
-  DEVICE_STALE_AFTER_SECONDS: z.number().default(30),
-  DEVICE_OFFLINE_AFTER_SECONDS: z.number().default(120),
-  DEVICE_HEALTH_REFRESH_SECONDS: z.number().default(10),
+  DEVICE_STALE_AFTER_SECONDS: z.coerce.number().int().min(10).default(30),
+  DEVICE_OFFLINE_AFTER_SECONDS: z.coerce.number().int().min(20).default(120),
+  DEVICE_HEALTH_REFRESH_SECONDS: z.coerce.number().int().min(5).default(10),
 });
 
-export const env = envSchema.parse(process.env);
+const parsedEnv = envSchema.parse(process.env);
+if (
+  parsedEnv.DEVICE_OFFLINE_AFTER_SECONDS <= parsedEnv.DEVICE_STALE_AFTER_SECONDS
+) {
+  throw new Error(
+    "DEVICE_OFFLINE_AFTER_SECONDS must be greater than DEVICE_STALE_AFTER_SECONDS",
+  );
+}
+export const env = parsedEnv;
 export const corsOrigins = env.CORS_ORIGINS.split(",")
   .map((s) => s.trim())
   .filter(Boolean);
