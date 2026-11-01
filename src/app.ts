@@ -11,6 +11,7 @@ import { logger } from "./lib/logger";
 import { errorHandler, notFound } from "./lib/errors";
 import { deviceRoutes } from "./routes/deviceRoutes";
 import { authRoutes } from "./routes/authRoutes";
+import { registryRoutes } from "./routes/registryRoutes";
 
 export const app = express();
 
@@ -25,12 +26,10 @@ app.get("/health", (_req, res) => res.json({ status: "ok" }));
 app.get("/ready", async (_req, res) => {
   const mongoose = await import("mongoose");
   const ready = mongoose.default.connection.readyState === 1;
-  res
-    .status(ready ? 200 : 503)
-    .json({
-      status: ready ? "ready" : "not_ready",
-      mongo: ready ? "connected" : "disconnected",
-    });
+  res.status(ready ? 200 : 503).json({
+    status: ready ? "ready" : "not_ready",
+    mongo: ready ? "connected" : "disconnected",
+  });
 });
 
 app.get(env.API_PREFIX, (_req, res) => {
@@ -40,8 +39,18 @@ app.get(env.API_PREFIX, (_req, res) => {
     contractVersion: "1.0.0",
   });
 });
+app.use(
+  `${env.API_PREFIX}/auth`,
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  authRoutes,
+);
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
-app.use(`${env.API_PREFIX}/auth`, authRoutes);
+app.use(`${env.API_PREFIX}/registry`, registryRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

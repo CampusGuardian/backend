@@ -1,0 +1,267 @@
+import { Device } from "../models/Device";
+import { Location } from "../models/Location";
+import { AuditEvent } from "../models/AuditEvent";
+import { AppError } from "../lib/errors";
+
+export async function audit(
+  actorUserId: string,
+  action: string,
+  resourceType: string,
+  resourceId: string,
+  before: unknown,
+  after: unknown,
+  reason?: string,
+  requestId?: string,
+) {
+  await AuditEvent.create({
+    actorUserId,
+    action,
+    resourceType,
+    resourceId,
+    before,
+    after,
+    reason: reason ?? null,
+    requestId: requestId ?? null,
+  });
+}
+
+export async function createLocation(
+  input: any,
+  actorUserId: string,
+  requestId?: string,
+) {
+  let parent: any = null;
+  if (input.parentLocationId) {
+    parent = await Location.findOne({
+      locationId: input.parentLocationId,
+      status: "ACTIVE",
+    }).lean();
+    if (!parent)
+      throw new AppError(
+        422,
+        "INVALID_PARENT_LOCATION",
+        "Parent location does not exist or is disabled",
+      );
+    const allowed: Record<string, string[]> = {
+      SITE: [],
+      BUILDING: ["SITE"],
+      FLOOR: ["BUILDING"],
+      ROOM: ["FLOOR"],
+      UTILITY_AREA: ["SITE", "BUILDING", "FLOOR"],
+    };
+    if (!allowed[input.type]?.includes(parent.type))
+      throw new AppError(
+        422,
+        "INVALID_LOCATION_HIERARCHY",
+        "Parent location type is not valid for this location type",
+      );
+  } else if (input.type !== "SITE") {
+    throw new AppError(
+      422,
+      "PARENT_REQUIRED",
+      "Only a SITE may be created without a parent location",
+    );
+  }
+  const doc = await Location.create({
+    ...input,
+    siteId:
+      input.type === "SITE"
+        ? input.locationId
+        : parent.siteId || parent.locationId,
+    buildingId:
+      input.type === "BUILDING"
+        ? input.locationId
+        : (parent.buildingId ?? null),
+    floorId:
+      input.type === "FLOOR" ? input.locationId : (parent.floorId ?? null),
+    path: [
+      ...(parent?.path ?? []),
+      ...(parent ? [parent.locationId] : []),
+      input.locationId,
+    ],
+  });
+  await audit(
+    actorUserId,
+    "LOCATION_CREATED",
+    "LOCATION",
+    input.locationId,
+    null,
+    doc.toObject(),
+    undefined,
+    requestId,
+  );
+  return doc;
+}
+
+export async function createDevice(
+  input: any,
+  actorUserId: string,
+  requestId?: string,
+) {
+  const existing = await Device.findOne({ deviceId: input.deviceId }).lean();
+  if (existing)
+    throw new AppError(
+      409,
+      "DEVICE_ID_EXISTS",
+      "A device with this deviceId already exists",
+    );
+  const device = await Device.create({
+    ...input,
+    commissioningState: "UNCLAIMED",
+    status: "UNKNOWN",
+    masterId: null,
+    siteId: null,
+    buildingId: null,
+    floorId: null,
+    locationId: null,
+  });
+  await audit(
+    actorUserId,
+    "DEVICE_REGISTERED",
+    "DEVICE",
+    input.deviceId,
+    null,
+    device.toObject(),
+    undefined,
+    requestId,
+  );
+  return device;
+}
+
+export async function transitionDevice(
+  deviceId: string,
+  action: string,
+  actorUserId: string,
+  details: any = {},
+  requestId?: string,
+) {
+  const device = await Device.findOne({ deviceId });
+  if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Device not found");
+  const before = device.toObject();
+  const state = device.commissioningState;
+
+  if (action === "claim") {
+    if (state !== "UNCLAIMED")
+      throw new AppError(
+        409,
+        "INVALID_COMMISSIONING_TRANSITION",
+        "Only UNCLAIMED devices can request commissioning",
+      );
+    device.commissioningState = "PENDING_APPROVAL";
+  } else if (action === "approve") {
+    if (state !== "PENDING_APPROVAL")
+      throw new AppError(
+        409,
+        "INVALID_COMMISSIONING_TRANSITION",
+        "Only PENDING_APPROVAL devices can be approved",
+      );
+    const location = await Location.findOne({
+      locationId: details.locationId,
+      status: "ACTIVE",
+    }).lean();
+    if (!location || !["ROOM", "UTILITY_AREA"].includes(location.type))
+      throw new AppError(
+        422,
+        "INVALID_DEVICE_LOCATION",
+        "Device must be assigned to an active ROOM or UTILITY_AREA",
+      );
+    let masterId: string | null = null;
+    if (device.deviceRole === "SENSING_NODE") {
+      masterId = details.masterId;
+      const master = await Device.findOne({
+        deviceId: masterId,
+        deviceRole: "MASTER",
+        commissioningState: "ACTIVE",
+      }).lean();
+      if (!master)
+        throw new AppError(
+          422,
+          "INVALID_MASTER",
+          "Sensing node must be assigned to an ACTIVE registered Master",
+        );
+      if (master.siteId && master.siteId !== location.siteId)
+        throw new AppError(
+          422,
+          "MASTER_SITE_MISMATCH",
+          "Master and node must belong to the same site",
+        );
+    } else if (details.masterId) {
+      throw new AppError(
+        422,
+        "MASTER_CANNOT_HAVE_PARENT",
+        "A Master device cannot be assigned to another Master",
+      );
+    }
+    device.masterId = masterId;
+    device.siteId = location.siteId;
+    device.buildingId = location.buildingId;
+    device.floorId = location.floorId;
+    device.locationId = location.locationId;
+    device.commissioningState = "CONFIGURING";
+  } else if (action === "activate") {
+    if (state !== "CONFIGURING")
+      throw new AppError(
+        409,
+        "INVALID_COMMISSIONING_TRANSITION",
+        "Only CONFIGURING devices can be activated",
+      );
+    if (
+      !device.locationId ||
+      (device.deviceRole === "SENSING_NODE" && !device.masterId)
+    )
+      throw new AppError(
+        409,
+        "DEVICE_ASSIGNMENT_INCOMPLETE",
+        "Device requires an approved location and Master assignment before activation",
+      );
+    device.commissioningState = "ACTIVE";
+  } else if (action === "quarantine") {
+    if (["RETIRED", "QUARANTINED"].includes(state))
+      throw new AppError(
+        409,
+        "INVALID_COMMISSIONING_TRANSITION",
+        "Device cannot be quarantined from its current state",
+      );
+    if (!details.reason || String(details.reason).trim().length < 8)
+      throw new AppError(
+        422,
+        "REASON_REQUIRED",
+        "A reason of at least 8 characters is required",
+      );
+    device.commissioningState = "QUARANTINED";
+    device.status = "DISABLED";
+  } else if (action === "retire") {
+    if (state === "RETIRED")
+      throw new AppError(
+        409,
+        "INVALID_COMMISSIONING_TRANSITION",
+        "Device is already retired",
+      );
+    if (!details.reason || String(details.reason).trim().length < 8)
+      throw new AppError(
+        422,
+        "REASON_REQUIRED",
+        "A reason of at least 8 characters is required",
+      );
+    device.commissioningState = "RETIRED";
+    device.status = "DISABLED";
+  } else {
+    throw new AppError(
+      400,
+      "UNKNOWN_DEVICE_ACTION",
+      "Unknown device commissioning action",
+    );
+  }
+  await device.save();
+  await audit(
+    actorUserId,
+    `DEVICE_${action.toUpperCase()}`,
+    "DEVICE",
+    deviceId,
+    before,
+    device.toObject(),
+    details.reason,
+    requestId,
+  );
+  return device;
+}
