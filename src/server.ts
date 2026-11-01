@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { createServer } from "node:http";
+import { initializeRealtime } from "./realtime/socket";
 import { app } from "./app";
 import { env } from "./config/env";
 import { logger } from "./lib/logger";
@@ -40,14 +42,20 @@ async function main() {
     ).catch((err) => logger.error({ err }, "Device health refresh failed"));
   }, env.DEVICE_HEALTH_REFRESH_SECONDS * 1000);
 
-  const server = app.listen(env.PORT, () => {
-    logger.info({ port: env.PORT }, "Campus Guardian API listening");
+  const httpServer = createServer(app);
+  const realtime = initializeRealtime(httpServer);
+  const server = httpServer.listen(env.PORT, () => {
+    logger.info(
+      { port: env.PORT, websocketPath: "/socket.io" },
+      "Campus Guardian API and realtime gateway listening",
+    );
   });
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, "Shutdown started");
     clearInterval(healthTimer);
     clearInterval(commandTimer);
+    await new Promise<void>(resolve => realtime.close(() => resolve()));
     server.close();
     await stopMqtt();
     await mongoose.disconnect();

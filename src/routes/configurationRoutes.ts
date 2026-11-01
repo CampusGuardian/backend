@@ -13,6 +13,7 @@ import {
   createConfigurationJob,
   getDeviceConfiguration,
 } from "../services/commandService";
+import { publishRealtimeEvent } from "../realtime/events";
 
 export const configurationRoutes = Router();
 configurationRoutes.use(authenticate);
@@ -58,14 +59,26 @@ configurationRoutes.post(
   requireRoles("MANAGER", "ADMIN"),
   async (req, res) => {
     const deviceId = deviceIdSchema.parse(req.params.deviceId);
-    await scopedDevice(deviceId, req.auth!);
+    const device = await scopedDevice(deviceId, req.auth!);
     const body = createConfigurationJobSchema.parse(req.body);
+    const requestId = req.header("x-request-id") ?? undefined;
     const result = await createConfigurationJob({
       deviceId,
       ...body,
       actorUserId: req.auth!.userId,
-      requestId: req.header("x-request-id") ?? undefined,
+      requestId,
     });
+    publishRealtimeEvent(
+      "configuration.updated",
+      {
+        deviceId,
+        commandId: (result as any).commandId,
+        status: (result as any).status,
+        message:
+          "Configuration request accepted; application is pending device acknowledgement",
+      },
+      { locationId: device.locationId, deviceId, correlationId: requestId },
+    );
     res
       .status(202)
       .json({
