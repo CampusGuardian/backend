@@ -4,6 +4,7 @@ import { MaintenanceTicket } from "../models/MaintenanceTicket";
 import { AuditEvent } from "../models/AuditEvent";
 import { User } from "../models/User";
 import { AppError } from "../lib/errors";
+import { publishRealtimeEvent } from "../realtime/events";
 
 const incidentTransitions: Record<string, string[]> = {
   acknowledge: ["OPEN", "REOPENED"],
@@ -99,6 +100,23 @@ export async function createIncident(
     undefined,
     requestId,
   );
+  publishRealtimeEvent(
+    "incident.created",
+    {
+      incidentId,
+      status: incident.status,
+      severity: incident.severity,
+      title: incident.title,
+      locationId: incident.locationId,
+      source: incident.source,
+      isSimulated: incident.isSimulated,
+    },
+    {
+      locationId: incident.locationId,
+      deviceId: incident.deviceId,
+      correlationId: requestId,
+    },
+  );
   return { incident, duplicate: false };
 }
 
@@ -185,6 +203,21 @@ export async function transitionIncident(
     body.reason,
     requestId,
   );
+  publishRealtimeEvent(
+    "incident.updated",
+    {
+      incidentId,
+      status: incident.status,
+      previousStatus: from,
+      severity: incident.severity,
+      locationId: incident.locationId,
+    },
+    {
+      locationId: incident.locationId,
+      deviceId: incident.deviceId,
+      correlationId: requestId,
+    },
+  );
   return incident;
 }
 
@@ -235,6 +268,20 @@ export async function createTicket(
     { incidentId, status: "OPEN" },
     undefined,
     requestId,
+  );
+  publishRealtimeEvent(
+    "ticket.updated",
+    {
+      ticketId,
+      incidentId,
+      status: ticket.status,
+      locationId: ticket.locationId,
+    },
+    {
+      locationId: ticket.locationId,
+      deviceId: ticket.deviceId,
+      correlationId: requestId,
+    },
   );
   return ticket;
 }
@@ -337,6 +384,21 @@ export async function transitionTicket(
     body.reason,
     requestId,
   );
+  publishRealtimeEvent(
+    "ticket.updated",
+    {
+      ticketId,
+      incidentId: ticket.incidentId,
+      status: ticket.status,
+      previousStatus: from,
+      locationId: ticket.locationId,
+    },
+    {
+      locationId: ticket.locationId,
+      deviceId: ticket.deviceId,
+      correlationId: requestId,
+    },
+  );
   return ticket;
 }
 
@@ -370,6 +432,21 @@ export async function addTicketEntry(
     { kind },
     undefined,
     requestId,
+  );
+  publishRealtimeEvent(
+    "ticket.updated",
+    {
+      ticketId,
+      incidentId: ticket.incidentId,
+      status: ticket.status,
+      locationId: ticket.locationId,
+      entryAdded: true,
+    },
+    {
+      locationId: ticket.locationId,
+      deviceId: ticket.deviceId,
+      correlationId: requestId,
+    },
   );
   return ticket;
 }

@@ -1,5 +1,6 @@
 import { Device } from "../models/Device";
 import { hasSensorFault } from "../contracts/telemetry";
+import { publishRealtimeEvent } from "../realtime/events";
 
 export type DeviceHealthStatus =
   | "ONLINE"
@@ -45,8 +46,11 @@ export async function refreshDeviceHealth(
 ) {
   const now = new Date();
   const devices = await Device.find({ commissioningState: "ACTIVE" })
-    .select("deviceId commissioningState lastSeen latestTelemetry latestHealth")
+    .select(
+      "deviceId commissioningState lastSeen latestTelemetry latestHealth status locationId",
+    )
     .lean();
+  const nextStatuses: DeviceHealthStatus[] = [];
   const operations = devices.map((device) => {
     const telemetryAt = (device.latestTelemetry as any)?.serverReceivedAt
       ? new Date((device.latestTelemetry as any).serverReceivedAt)
@@ -83,6 +87,7 @@ export async function refreshDeviceHealth(
       staleAfterSeconds,
       offlineAfterSeconds,
     });
+    nextStatuses.push(health.status);
     return {
       updateOne: {
         filter: { deviceId: device.deviceId },
@@ -92,7 +97,25 @@ export async function refreshDeviceHealth(
       },
     };
   });
-  if (operations.length) await Device.bulkWrite(operations, { ordered: false });
+  if (operations.length) {
+    await Device.bulkWrite(operations, { ordered: false });
+    for (let i = 0; i < devices.length; i += 1) {
+      const previous = devices[i].status;
+      const next = nextStatuses[i];
+      if (previous !== next && (next === "OFFLINE" || next === "ONLINE")) {
+        publishRealtimeEvent(
+          next === "OFFLINE" ? "device.offline" : "device.online",
+          {
+            deviceId: devices[i].deviceId,
+            status: next,
+            lastSeen: devices[i].lastSeen ?? null,
+            changedAt: now.toISOString(),
+          },
+          { locationId: devices[i].locationId, deviceId: devices[i].deviceId },
+        );
+      }
+    }
+  }
   await Device.updateMany(
     { commissioningState: { $in: ["QUARANTINED", "RETIRED"] } },
     {

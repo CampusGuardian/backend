@@ -4,6 +4,7 @@ import { DeviceConfiguration } from "../models/DeviceConfiguration";
 import { CommandJob } from "../models/CommandJob";
 import { AuditEvent } from "../models/AuditEvent";
 import { AppError } from "../lib/errors";
+import { publishRealtimeEvent } from "../realtime/events";
 import type {
   ConfigurationSettings,
   DeviceAcknowledgement,
@@ -416,6 +417,24 @@ export async function processAcknowledgement(
     reason: null,
     requestId: null,
   });
+  publishRealtimeEvent(
+    "configuration.updated",
+    {
+      deviceId: ack.deviceId,
+      commandId: job.commandId,
+      status: job.status,
+      acknowledgementStage: ack.stage,
+      outcome: ack.outcome,
+      appliedConfigVersion: ack.configVersion ?? null,
+      errorCode: ack.errorCode ?? null,
+      late: isExpired,
+    },
+    {
+      locationId: device.locationId,
+      deviceId: ack.deviceId,
+      correlationId: job.commandId,
+    },
+  );
   return { accepted: true, status: job.status, late: isExpired };
 }
 
