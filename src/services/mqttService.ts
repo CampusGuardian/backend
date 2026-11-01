@@ -1,7 +1,7 @@
 import mqtt, { type MqttClient } from "mqtt";
 import { env } from "../config/env";
-import { telemetrySchema } from "../contracts/telemetry";
-import { ingestTelemetry } from "./telemetryService";
+import { healthMessageSchema, telemetrySchema } from "../contracts/telemetry";
+import { ingestHealth, ingestTelemetry } from "./telemetryService";
 import { logger } from "../lib/logger";
 
 let client: MqttClient | undefined;
@@ -14,12 +14,16 @@ export function startMqtt() {
     password: env.MQTT_PASSWORD || undefined,
     clean: true,
     reconnectPeriod: 2000,
-    connectTimeout: 10000
+    connectTimeout: 10000,
   });
 
   client.on("connect", () => {
-    logger.info({ topic: env.MQTT_TOPIC_ROOT }, "MQTT connected");
-    client?.subscribe(env.MQTT_TOPIC_ROOT, { qos: 1 }, (err) => {
+    const topics = [env.MQTT_TOPIC_ROOT, env.MQTT_HEALTH_TOPIC_ROOT];
+    logger.info(
+      { topics },
+      "MQTT connected; subscribing to telemetry and device status",
+    );
+    client?.subscribe(topics, { qos: 1 }, (err) => {
       if (err) logger.error({ err }, "MQTT subscription failed");
     });
   });
@@ -27,28 +31,38 @@ export function startMqtt() {
   client.on("message", (topic, payload) => {
     void (async () => {
       if (payload.length > 16 * 1024) {
-        logger.warn({ topic, bytes: payload.length }, "Oversized MQTT payload rejected");
+        logger.warn(
+          { topic, bytes: payload.length },
+          "Oversized MQTT payload rejected",
+        );
         return;
       }
       try {
         const raw = JSON.parse(payload.toString("utf8"));
-        const message = telemetrySchema.parse(raw);
-        // Topic/payload binding check: cg/{site}/{floor}/{nodeType}/{deviceId}/telemetry
         const parts = topic.split("/");
-        if (parts.length !== 6 || parts[0] !== "cg" || parts[5] !== "telemetry") {
-          logger.warn({ topic }, "Invalid telemetry topic rejected");
+        if (
+          parts.length !== 6 ||
+          parts[0] !== "cg" ||
+          !["telemetry", "status"].includes(parts[5])
+        ) {
+          logger.warn({ topic }, "Invalid device message topic rejected");
           return;
         }
-        const [, siteId, floorId, nodeType, deviceId] = parts;
-        if (siteId !== message.siteId || floorId !== message.floorId ||
-            nodeType.toUpperCase() !== message.nodeType || deviceId !== message.deviceId) {
-          logger.warn({ topic, deviceId: message.deviceId }, "Topic/payload mismatch rejected");
-          return;
+        const [, siteId, floorId, nodeType, deviceId, channel] = parts;
+        const topicContext = { siteId, floorId, nodeType, deviceId };
+        if (channel === "telemetry") {
+          const message = telemetrySchema.parse(raw);
+          const result = await ingestTelemetry(message, topicContext);
+          if (!result.accepted)
+            logger.warn({ result, deviceId }, "Telemetry rejected");
+        } else {
+          const message = healthMessageSchema.parse(raw);
+          const result = await ingestHealth(message, topicContext);
+          if (!result.accepted)
+            logger.warn({ result, deviceId }, "Device health message rejected");
         }
-        const result = await ingestTelemetry(message);
-        if (!result.accepted) logger.warn({ result, deviceId: message.deviceId }, "Telemetry rejected");
       } catch (err) {
-        logger.warn({ err, topic }, "Invalid MQTT telemetry message");
+        logger.warn({ err, topic }, "Invalid MQTT device message");
       }
     })();
   });
@@ -61,6 +75,9 @@ export function startMqtt() {
 export async function stopMqtt() {
   if (!client) return;
   await new Promise<void>((resolve, reject) =>
-    client!.end(false, {}, (err) => (err ? reject(err) : resolve()))
+    client!.end(false, {}, (error) => {
+      if (error) reject(error);
+      else resolve();
+    }),
   );
 }
