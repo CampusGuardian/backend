@@ -9,6 +9,8 @@ import { Telemetry } from "./models/Telemetry";
 import { DeviceHealthEvent } from "./models/DeviceHealthEvent";
 import { DeviceConfiguration } from "./models/DeviceConfiguration";
 import { CommandJob } from "./models/CommandJob";
+import { Incident } from "./models/Incident";
+import { MaintenanceTicket } from "./models/MaintenanceTicket";
 import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
@@ -21,6 +23,8 @@ async function main() {
     DeviceHealthEvent.init(),
     DeviceConfiguration.init(),
     CommandJob.init(),
+    Incident.init(),
+    MaintenanceTicket.init(),
   ]);
   logger.info("Core device and telemetry indexes ready");
   startMqtt();

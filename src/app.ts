@@ -13,6 +13,7 @@ import { deviceRoutes } from "./routes/deviceRoutes";
 import { authRoutes } from "./routes/authRoutes";
 import { registryRoutes } from "./routes/registryRoutes";
 import { configurationRoutes } from "./routes/configurationRoutes";
+import { incidentRoutes } from "./routes/incidentRoutes";
 
 export const app = express();
 
@@ -53,6 +54,7 @@ app.use(
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
 app.use(`${env.API_PREFIX}`, configurationRoutes);
+app.use(`${env.API_PREFIX}`, incidentRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
