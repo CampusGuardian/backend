@@ -10,6 +10,7 @@ import {
   transitionDevice,
 } from "../services/registryService";
 import { AuditEvent } from "../models/AuditEvent";
+import { sensorCapabilitySchema } from "../contracts/telemetry";
 
 export const registryRoutes = Router();
 registryRoutes.use(authenticate, requireRoles("ADMIN"));
@@ -26,16 +27,43 @@ const locationInput = z
     parentLocationId: id.nullable().optional(),
   })
   .strict();
+const sensorListSchema = z
+  .array(sensorCapabilitySchema)
+  .max(24)
+  .superRefine((sensors, ctx) => {
+    const sensorIds = new Set<string>();
+    const readingKeys = new Set<string>();
+    sensors.forEach((sensor, index) => {
+      if (sensorIds.has(sensor.sensorId))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index, "sensorId"],
+          message: "sensorId must be unique within a device",
+        });
+      sensorIds.add(sensor.sensorId);
+      sensor.readingKeys.forEach((key) => {
+        if (readingKeys.has(key))
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, "readingKeys"],
+            message: `reading key ${key} is assigned to more than one sensor`,
+          });
+        readingKeys.add(key);
+      });
+    });
+  });
 const deviceInput = z
   .object({
     deviceId: id,
     hardwareFamily: z.enum(["ESP8266", "ESP32", "ESP32_C3"]),
     hardwareModel: z.string().trim().max(100).optional(),
     deviceRole: z.enum(["MASTER", "SENSING_NODE"]),
-    nodeType: z.enum(["ROOM", "WATER", "ENVIRONMENT", "LAUNDRY", "GENERIC"]),
+    nodeType: z.enum(["ROOM", "WATER", "LAUNDRY"]),
     firmwareVersion: z.string().max(40).nullable().optional(),
     protocolVersion: z.string().max(20).nullable().optional(),
     schemaVersion: z.number().int().min(1).default(1),
+    sensors: sensorListSchema.default([]),
+    capabilities: z.array(z.string().min(1).max(64)).max(32).default([]),
   })
   .strict();
 registryRoutes.get("/locations", async (_req, res) => {
@@ -78,11 +106,16 @@ registryRoutes.get("/devices", async (req, res) => {
 });
 registryRoutes.post("/devices", async (req, res) => {
   const input = deviceInput.parse(req.body);
-  if (input.deviceRole === "MASTER" && input.nodeType !== "GENERIC")
+  if (
+    input.deviceRole === "MASTER" &&
+    input.nodeType !== "LAUNDRY" &&
+    input.nodeType !== "ROOM" &&
+    input.nodeType !== "WATER"
+  )
     throw new AppError(
       422,
       "INVALID_MASTER_NODE_TYPE",
-      "Master devices must use nodeType GENERIC",
+      "Master devices must use nodeType LAUNDARY, ROOM, WATER",
     );
   const device = await createDevice(
     input,
