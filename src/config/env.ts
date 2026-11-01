@@ -18,7 +18,7 @@ const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .default("http://localhost:3000,http://localhost:8081"),
-  MQTT_URL: z.string().default("mqtt://192.168.137.1:1883"),
+  MQTT_URL: z.string().default("mqtt://127.0.0.1:1883"),
   MQTT_USERNAME: z.string().optional().default(""),
   MQTT_PASSWORD: z.string().optional().default(""),
   MQTT_CLIENT_ID: z.string().default("cg-backend"),
@@ -31,6 +31,9 @@ const envSchema = z.object({
     )
     .default(4),
   MQTT_TOPIC_ROOT: z.string().default("cg/+/+/+/+/telemetry"),
+  DEVICE_STALE_AFTER_SECONDS: z.number().default(30),
+  DEVICE_OFFLINE_AFTER_SECONDS: z.number().default(120),
+  DEVICE_HEALTH_REFRESH_SECONDS: z.number().default(10),
 });
 
 export const env = envSchema.parse(process.env);
