@@ -1,9 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <hivemq>
-    <listeners>
-        <tcp-listener>
-            <port>1883</port>
-            <bind-address>192.168.137.1</bind-address>
-        </tcp-listener>
-    </listeners>
+  <listeners>
+    <!-- No plaintext TCP listener is configured. All MQTT clients must use TLS. -->
+    <tls-tcp-listener>
+      <port>8883</port>
+      <bind-address>0.0.0.0</bind-address>
+      <name>campus-guardian-mqtt-tls</name>
+      <tls>
+        <keystore>
+          <path>/opt/hivemq/conf/certs/server.p12</path>
+          <password>${HIVEMQ_TLS_KEYSTORE_PASSWORD}</password>
+        </keystore>
+        <client-authentication-mode>NONE</client-authentication-mode>
+        <protocols>
+          <protocol>TLSv1.3</protocol>
+          <protocol>TLSv1.2</protocol>
+        </protocols>
+      </tls>
+    </tls-tcp-listener>
+  </listeners>
 </hivemq>

@@ -1,0 +1,6 @@
+/certs/*
+!/certs/.gitkeep
+/private/*
+!/private/.gitkeep
+/extensions/*
+!/extensions/README.md
