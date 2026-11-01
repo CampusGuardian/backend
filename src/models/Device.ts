@@ -27,6 +27,8 @@ const deviceSchema = new Schema(
     firmwareVersion: { type: String, default: null },
     protocolVersion: { type: String, default: null },
     schemaVersion: { type: Number, default: 1 },
+    capabilityVersion: { type: Number, default: 1 },
+    sensors: { type: [Schema.Types.Mixed], default: [] },
     capabilities: { type: [Schema.Types.Mixed], default: [] },
     configVersion: { type: Number, default: 0 },
     commissioningState: {
