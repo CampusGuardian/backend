@@ -7,6 +7,7 @@ import {
   validateReadingsAgainstCapabilities,
 } from "../contracts/telemetry";
 import { logger } from "../lib/logger";
+import { publishRealtimeEvent } from "../realtime/events";
 
 type TopicContext = {
   siteId: string;
@@ -231,11 +232,40 @@ export async function ingestTelemetry(
         : "RECENT_VALID_TELEMETRY",
     },
   );
-  if (becameCurrent === "CURRENT")
+  if (becameCurrent === "CURRENT") {
     await Telemetry.updateOne(
       { deviceId: message.deviceId, messageId: message.messageId },
       { $set: { ordering: "CURRENT" } },
     );
+    publishRealtimeEvent(
+      "telemetry.updated",
+      {
+        deviceId: message.deviceId,
+        locationId: device.locationId,
+        readings: message.readings,
+        sensorStates: message.sensorStates,
+        sequence: message.sequence,
+        eventTime: record.eventTime,
+        serverReceivedAt: receivedAt.toISOString(),
+        isSimulated: false,
+      },
+      {
+        locationId: device.locationId,
+        deviceId: message.deviceId,
+        correlationId: message.messageId,
+      },
+    );
+    if (device.status !== "ONLINE" && !fault)
+      publishRealtimeEvent(
+        "device.online",
+        {
+          deviceId: message.deviceId,
+          status: "ONLINE",
+          lastSeen: receivedAt.toISOString(),
+        },
+        { locationId: device.locationId, deviceId: message.deviceId },
+      );
+  }
   if (becameCurrent === "DUPLICATE") {
     await Telemetry.deleteOne({
       deviceId: message.deviceId,
@@ -349,11 +379,39 @@ export async function ingestHealth(
         : "DEVICE_HEALTH_OK",
     },
   );
-  if (becameCurrent === "CURRENT")
+  if (becameCurrent === "CURRENT") {
     await DeviceHealthEvent.updateOne(
       { deviceId: message.deviceId, messageId: message.messageId },
       { $set: { ordering: "CURRENT" } },
     );
+    const device = await Device.findOne({ deviceId: message.deviceId }).lean();
+    const status = unhealthy ? "UNHEALTHY" : "ONLINE";
+    publishRealtimeEvent(
+      "telemetry.updated",
+      {
+        deviceId: message.deviceId,
+        health: message.health,
+        status,
+        sequence: message.sequence,
+        serverReceivedAt: receivedAt.toISOString(),
+      },
+      {
+        locationId: device?.locationId,
+        deviceId: message.deviceId,
+        correlationId: message.messageId,
+      },
+    );
+    if (device?.status !== "ONLINE" && status === "ONLINE")
+      publishRealtimeEvent(
+        "device.online",
+        {
+          deviceId: message.deviceId,
+          status,
+          lastSeen: receivedAt.toISOString(),
+        },
+        { locationId: device?.locationId, deviceId: message.deviceId },
+      );
+  }
   if (becameCurrent === "DUPLICATE") {
     await DeviceHealthEvent.deleteOne({
       deviceId: message.deviceId,
