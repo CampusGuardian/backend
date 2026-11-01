@@ -25,7 +25,8 @@
     "pino-http": "^10.4.0",
     "zod": "^3.24.1",
     "express-rate-limit": "^7.5.0",
-    "express-async-errors": "^3.1.1"
+    "express-async-errors": "^3.1.1",
+    "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
