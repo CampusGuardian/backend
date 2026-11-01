@@ -11,7 +11,10 @@ const capabilities = [
     sensorId: "temp_1",
     sensorType: "DHT11",
     readingKeys: ["temperatureC", "humidityPct"],
-    valueTypes: { temperatureC: "number", humidityPct: "number" },
+    valueTypes: {
+      temperatureC: "number" as const,
+      humidityPct: "number" as const,
+    },
     ranges: {
       temperatureC: { min: -10, max: 80 },
       humidityPct: { min: 0, max: 100 },
