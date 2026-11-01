@@ -41,6 +41,7 @@ function clearRefreshCookie(res: import("express").Response) {
 authRoutes.post("/login", async (req, res, next) => {
   try {
     const body = loginSchema.parse(req.body);
+    console.log(req.body)
     const result = await authenticatePassword(body.email, body.password, {
       userAgent: req.get("user-agent"),
       ipAddress: req.ip,

@@ -19,18 +19,29 @@ app.use(helmet());
 app.use(cors({ origin: corsOrigins, credentials: true }));
 app.use(express.json({ limit: "32kb" }));
 app.use(pinoHttp({ logger }));
+app.use(cookieParser());
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
 app.get("/ready", async (_req, res) => {
   const mongoose = await import("mongoose");
   const ready = mongoose.default.connection.readyState === 1;
-  res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "not_ready", mongo: ready ? "connected" : "disconnected" });
+  res
+    .status(ready ? 200 : 503)
+    .json({
+      status: ready ? "ready" : "not_ready",
+      mongo: ready ? "connected" : "disconnected",
+    });
 });
 
 app.get(env.API_PREFIX, (_req, res) => {
-  res.json({ name: "Campus Guardian API", apiVersion: "v1", contractVersion: "1.0.0" });
+  res.json({
+    name: "Campus Guardian API",
+    apiVersion: "v1",
+    contractVersion: "1.0.0",
+  });
 });
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
+app.use(`${env.API_PREFIX}/auth`, authRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
