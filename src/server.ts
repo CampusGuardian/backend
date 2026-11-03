@@ -18,7 +18,7 @@ import { retryPendingCommands } from "./services/commandService";
 async function main() {
   await mongoose.connect(env.MONGODB_URI);
   logger.info("MongoDB connected");
-
+  // Ensure unique identity/sequence indexes exist before accepting MQTT traffic.
   await Promise.all([
     Device.init(),
     Telemetry.init(),
@@ -44,19 +44,26 @@ async function main() {
 
   const httpServer = createServer(app);
   const realtime = initializeRealtime(httpServer);
-  const server = httpServer.listen(env.PORT, () => {
-    logger.info(
-      { port: env.PORT, websocketPath: "/socket.io" },
-      "Campus Guardian API and realtime gateway listening",
-    );
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(env.PORT, () => {
+      httpServer.removeListener("error", reject);
+      logger.info(
+        { port: env.PORT, websocketPath: "/socket.io" },
+        "Campus Guardian API and realtime gateway listening",
+      );
+      resolve();
+    });
   });
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logger.info({ signal }, "Shutdown started");
     clearInterval(healthTimer);
     clearInterval(commandTimer);
-    await new Promise<void>(resolve => realtime.close(() => resolve()));
-    server.close();
+    await new Promise<void>((resolve) => realtime.close(() => resolve()));
     await stopMqtt();
     await mongoose.disconnect();
     process.exit(0);
@@ -66,7 +73,16 @@ async function main() {
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
-main().catch((err) => {
-  logger.fatal({ err }, "Backend failed to start");
+main().catch(async (err) => {
+  const message =
+    err instanceof Error
+      ? err.message.replace(
+          /(mongodb(?:\+srv)?:\/\/[^:\s]+:)[^@\s]+@/gi,
+          "$1[REDACTED]@",
+        )
+      : "Unknown startup failure";
+  logger.fatal({ message }, "Backend failed to start");
+  await stopMqtt().catch(() => undefined);
+  await mongoose.disconnect().catch(() => undefined);
   process.exit(1);
 });

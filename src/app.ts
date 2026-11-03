@@ -14,6 +14,7 @@ import { authRoutes } from "./routes/authRoutes";
 import { registryRoutes } from "./routes/registryRoutes";
 import { configurationRoutes } from "./routes/configurationRoutes";
 import { incidentRoutes } from "./routes/incidentRoutes";
+import { isMqttConnected } from "./services/mqttService";
 
 export const app = express();
 
@@ -21,17 +22,22 @@ app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({ origin: corsOrigins, credentials: true }));
 app.use(express.json({ limit: "32kb" }));
-app.use(pinoHttp({ logger }));
 app.use(cookieParser());
+app.use(pinoHttp({ logger }));
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
 app.get("/ready", async (_req, res) => {
   const mongoose = await import("mongoose");
-  const ready = mongoose.default.connection.readyState === 1;
-  res.status(ready ? 200 : 503).json({
-    status: ready ? "ready" : "not_ready",
-    mongo: ready ? "connected" : "disconnected",
-  });
+  const mongoReady = mongoose.default.connection.readyState === 1;
+  const mqttReady = isMqttConnected();
+  const ready = mongoReady && mqttReady;
+  res
+    .status(ready ? 200 : 503)
+    .json({
+      status: ready ? "ready" : "not_ready",
+      mongo: mongoReady ? "connected" : "disconnected",
+      mqtt: mqttReady ? "connected" : "disconnected",
+    });
 });
 
 app.get(env.API_PREFIX, (_req, res) => {
