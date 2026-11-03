@@ -1,0 +1,29 @@
+services:
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - cg_mongo_data:/data/db
+
+  hivemq:
+    build:
+      context: .
+      dockerfile: Dockerfile.hivemq
+    image: campus-guardian-hivemq-ce:secured
+    restart: unless-stopped
+    environment:
+      HIVEMQ_LOG_LEVEL: INFO
+      HIVEMQ_TLS_KEYSTORE_PASSWORD: ${HIVEMQ_TLS_KEYSTORE_PASSWORD:?Set a strong keystore password in .env}
+    ports:
+      # Loopback by default. Set to 0.0.0.0 only when LAN access is required
+      # and firewall rules restrict the port to approved campus devices.
+      - "${MQTT_BIND_ADDRESS:-127.0.0.1}:8883:8883"
+    volumes:
+      - cg_hivemq_data:/opt/hivemq/data
+      - ./hivemq/certs:/opt/hivemq/conf/certs:ro
+
+volumes:
+  cg_mongo_data:
+  cg_hivemq_data:

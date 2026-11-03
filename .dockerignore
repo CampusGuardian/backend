@@ -1,0 +1,11 @@
+node_modules
+clients
+.git
+.env
+coverage
+dist
+*.zip
+# Never send private CA keys or local TLS material to the Docker build context.
+hivemq/private
+hivemq/certs/*
+!hivemq/certs/.gitkeep

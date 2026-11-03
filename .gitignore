@@ -3,3 +3,12 @@ dist/
 .env
 coverage/
 *.log
+
+# HiveMQ private CA key material and local certificates
+hivemq/private/
+hivemq/certs/*
+!hivemq/certs/.gitkeep
+
+# Downloaded HiveMQ extension and hashed credential file are local deployment inputs
+hivemq/extensions/*/
+!hivemq/extensions/README.md
