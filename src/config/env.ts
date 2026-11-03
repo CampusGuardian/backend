@@ -21,6 +21,7 @@ const envSchema = z.object({
   MQTT_URL: z.string().default("mqtt://127.0.0.1:1883"),
   MQTT_USERNAME: z.string().optional().default(""),
   MQTT_PASSWORD: z.string().optional().default(""),
+  MQTT_TLS_CA_FILE: z.string().optional().default(""),
   MQTT_CLIENT_ID: z.string().default("cg-backend"),
   MQTT_PROTOCOL_VERSION: z.coerce
     .number()
@@ -31,12 +32,23 @@ const envSchema = z.object({
     )
     .default(4),
   MQTT_TOPIC_ROOT: z.string().default("cg/+/+/+/+/telemetry"),
+  MQTT_HEALTH_TOPIC_ROOT: z.string().default("cg/+/+/+/+/status"),
   DEVICE_STALE_AFTER_SECONDS: z.coerce.number().int().min(10).default(30),
   DEVICE_OFFLINE_AFTER_SECONDS: z.coerce.number().int().min(20).default(120),
   DEVICE_HEALTH_REFRESH_SECONDS: z.coerce.number().int().min(5).default(10),
 });
 
 const parsedEnv = envSchema.parse(process.env);
+if (parsedEnv.NODE_ENV === "production") {
+  if (!parsedEnv.MQTT_URL.startsWith("mqtts://"))
+    throw new Error("Production MQTT_URL must use mqtts:// TLS");
+  if (!parsedEnv.MQTT_USERNAME || !parsedEnv.MQTT_PASSWORD)
+    throw new Error("Production MQTT_USERNAME and MQTT_PASSWORD are required");
+  if (!parsedEnv.MQTT_TLS_CA_FILE)
+    throw new Error(
+      "Production MQTT_TLS_CA_FILE is required for broker certificate verification",
+    );
+}
 if (
   parsedEnv.DEVICE_OFFLINE_AFTER_SECONDS <= parsedEnv.DEVICE_STALE_AFTER_SECONDS
 ) {

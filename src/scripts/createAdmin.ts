@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { env } from "../config/env";
 import { User } from "../models/User";
+import { logger } from "../lib/logger";
 
 async function main() {
   const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
@@ -28,11 +29,14 @@ async function main() {
     status: "ACTIVE",
     scope: { global: true },
   });
-  console.log(`Created bootstrap administrator: ${email}`);
+  logger.info({ email }, "Created bootstrap administrator");
   await mongoose.disconnect();
 }
 main().catch(async (err) => {
-  console.error(err instanceof Error ? err.message : "Bootstrap failed");
+  logger.error(
+    { errorName: err instanceof Error ? err.name : "Error" },
+    "Administrator bootstrap failed",
+  );
   await mongoose.disconnect().catch(() => undefined);
   process.exit(1);
 });
