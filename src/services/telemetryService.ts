@@ -297,6 +297,7 @@ export async function ingestHealth(
   const validation = await validateRegisteredDevice(message, topic);
   if (!validation.ok)
     return { accepted: false as const, reason: validation.reason };
+  const device = validation.device;
   if (
     message.masterReceivedAt &&
     new Date(message.masterReceivedAt).getTime() >
@@ -384,7 +385,6 @@ export async function ingestHealth(
       { deviceId: message.deviceId, messageId: message.messageId },
       { $set: { ordering: "CURRENT" } },
     );
-    const device = await Device.findOne({ deviceId: message.deviceId }).lean();
     const status = unhealthy ? "UNHEALTHY" : "ONLINE";
     publishRealtimeEvent(
       "telemetry.updated",
@@ -396,12 +396,12 @@ export async function ingestHealth(
         serverReceivedAt: receivedAt.toISOString(),
       },
       {
-        locationId: device?.locationId,
+        locationId: device.locationId,
         deviceId: message.deviceId,
         correlationId: message.messageId,
       },
     );
-    if (device?.status !== "ONLINE" && status === "ONLINE")
+    if (device.status !== "ONLINE" && status === "ONLINE")
       publishRealtimeEvent(
         "device.online",
         {
@@ -409,7 +409,7 @@ export async function ingestHealth(
           status,
           lastSeen: receivedAt.toISOString(),
         },
-        { locationId: device?.locationId, deviceId: message.deviceId },
+        { locationId: device.locationId, deviceId: message.deviceId },
       );
   }
   if (becameCurrent === "DUPLICATE") {
