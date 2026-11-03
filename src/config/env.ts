@@ -15,6 +15,7 @@ const envSchema = z.object({
     .string()
     .min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
   JWT_ACCESS_TTL: z.string().default("15m"),
+  DEVICE_CREDENTIAL_ENCRYPTION_KEY: z.string().optional().default(""),
   CORS_ORIGINS: z
     .string()
     .default("http://localhost:3000,http://localhost:8081"),
