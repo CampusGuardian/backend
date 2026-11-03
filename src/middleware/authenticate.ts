@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifyAccessToken, type AuthPrincipal } from "../services/authService";
 import { AppError } from "../lib/errors";
+import { isGlobalAdmin } from "../auth/globalAdmin";
 
 declare global {
   namespace Express {
@@ -64,4 +65,30 @@ export function deviceScopeFilter(auth: AuthPrincipal) {
   if (auth.scope.locationIds.length)
     clauses.push({ locationId: { $in: auth.scope.locationIds } });
   return clauses.length ? { $and: clauses } : { _id: null };
+}
+
+/** Global registry mutations and listings are reserved for globally scoped admins. */
+export function requireGlobalAdmin(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) {
+  if (!req.auth)
+    return next(
+      new AppError(
+        401,
+        "AUTHENTICATION_REQUIRED",
+        "Authentication is required",
+      ),
+    );
+  if (!isGlobalAdmin(req.auth)) {
+    return next(
+      new AppError(
+        403,
+        "GLOBAL_ADMIN_REQUIRED",
+        "A globally scoped administrator is required",
+      ),
+    );
+  }
+  next();
 }

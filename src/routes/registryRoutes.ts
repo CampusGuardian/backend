@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
-import { authenticate, requireRoles } from "../middleware/authenticate";
+import {
+  authenticate,
+  requireRoles,
+  requireGlobalAdmin,
+} from "../middleware/authenticate";
 import { Location } from "../models/Location";
 import { Device } from "../models/Device";
 import { AppError } from "../lib/errors";
@@ -13,7 +17,7 @@ import { AuditEvent } from "../models/AuditEvent";
 import { sensorCapabilitySchema } from "../contracts/telemetry";
 
 export const registryRoutes = Router();
-registryRoutes.use(authenticate, requireRoles("ADMIN"));
+registryRoutes.use(authenticate, requireRoles("ADMIN"), requireGlobalAdmin);
 const id = z
   .string()
   .min(3)
