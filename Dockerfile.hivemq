@@ -1,0 +1,17 @@
+# Fail-closed HiveMQ CE image: the build cannot succeed without File RBAC,
+# a non-placeholder credentials file, and the allow-all extension is removed.
+FROM hivemq/hivemq-ce:2026.5
+USER root
+RUN rm -rf /opt/hivemq/extensions/hivemq-allow-all-extension
+COPY hivemq/extensions/ /opt/hivemq/extensions/
+COPY hivemq/config.xml /opt/hivemq/conf/config.xml
+RUN set -eu; \
+    RBAC_JAR="$(find /opt/hivemq/extensions -type f -name 'hivemq-file-rbac-extension-*.jar' -print -quit)"; \
+    test -n "$RBAC_JAR"; \
+    RBAC_CONF="$(dirname "$RBAC_JAR")/conf"; \
+    test -f "$RBAC_CONF/extension-config.xml"; \
+    test -f "$RBAC_CONF/credentials.xml"; \
+    ! grep -q 'REPLACE_WITH_HASH' "$RBAC_CONF/credentials.xml"; \
+    test -f /opt/hivemq/conf/config.xml
+# HiveMQ's base image runtime user is restored for normal operation.
+USER hivemq
