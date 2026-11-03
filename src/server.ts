@@ -13,6 +13,8 @@ import { DeviceConfiguration } from "./models/DeviceConfiguration";
 import { CommandJob } from "./models/CommandJob";
 import { Incident } from "./models/Incident";
 import { MaintenanceTicket } from "./models/MaintenanceTicket";
+import { DeviceCredential } from "./models/DeviceCredential";
+import { DeviceClaim } from "./models/DeviceClaim";
 import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
@@ -21,6 +23,8 @@ async function main() {
   // Ensure unique identity/sequence indexes exist before accepting MQTT traffic.
   await Promise.all([
     Device.init(),
+    DeviceCredential.init(),
+    DeviceClaim.init(),
     Telemetry.init(),
     DeviceHealthEvent.init(),
     DeviceConfiguration.init(),

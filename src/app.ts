@@ -14,6 +14,7 @@ import { authRoutes } from "./routes/authRoutes";
 import { registryRoutes } from "./routes/registryRoutes";
 import { configurationRoutes } from "./routes/configurationRoutes";
 import { incidentRoutes } from "./routes/incidentRoutes";
+import { deviceProvisioningRoutes } from "./routes/deviceProvisioningRoutes";
 import { isMqttConnected } from "./services/mqttService";
 
 export const app = express();
@@ -56,6 +57,16 @@ app.use(
     legacyHeaders: false,
   }),
   authRoutes,
+);
+app.use(
+  `${env.API_PREFIX}/admin`,
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  deviceProvisioningRoutes,
 );
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
