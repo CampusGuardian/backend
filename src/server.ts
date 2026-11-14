@@ -18,6 +18,8 @@ import { DeviceClaim } from "./models/DeviceClaim";
 import { EnrollmentSession } from "./models/EnrollmentSession";
 import { EnrollmentRecord } from "./models/EnrollmentRecord";
 import { MasterRequestNonce } from "./models/MasterRequestNonce";
+import { EnrollmentMqttReceipt } from "./models/EnrollmentMqttReceipt";
+import { DeviceRuntimeFrame } from "./models/DeviceRuntimeFrame";
 import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
@@ -31,6 +33,8 @@ async function main() {
     EnrollmentSession.init(),
     EnrollmentRecord.init(),
     MasterRequestNonce.init(),
+    EnrollmentMqttReceipt.init(),
+    DeviceRuntimeFrame.init(),
     Telemetry.init(),
     DeviceHealthEvent.init(),
     DeviceConfiguration.init(),
