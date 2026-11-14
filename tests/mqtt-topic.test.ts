@@ -46,6 +46,16 @@ describe("MQTT topic parser follows the frozen topic contract", () => {
 
 // Enrollment proof events are scoped to the Master identity encoded in the broker-authorized topic.
 describe("Master enrollment MQTT topics", () => {
+  it("parses a Master runtime frame event topic", () => {
+    expect(
+      parseDeviceTopic("cg/v1/site-a/floor-1/masters/master-01/runtime/event"),
+    ).toEqual({
+      kind: "runtime-event",
+      siteId: "site-a",
+      floorId: "floor-1",
+      masterId: "master-01",
+    });
+  });
   it("parses a Master enrollment proof event topic", () => {
     expect(
       parseDeviceTopic(
