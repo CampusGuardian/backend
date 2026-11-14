@@ -15,6 +15,9 @@ import { Incident } from "./models/Incident";
 import { MaintenanceTicket } from "./models/MaintenanceTicket";
 import { DeviceCredential } from "./models/DeviceCredential";
 import { DeviceClaim } from "./models/DeviceClaim";
+import { EnrollmentSession } from "./models/EnrollmentSession";
+import { EnrollmentRecord } from "./models/EnrollmentRecord";
+import { MasterRequestNonce } from "./models/MasterRequestNonce";
 import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
@@ -25,6 +28,9 @@ async function main() {
     Device.init(),
     DeviceCredential.init(),
     DeviceClaim.init(),
+    EnrollmentSession.init(),
+    EnrollmentRecord.init(),
+    MasterRequestNonce.init(),
     Telemetry.init(),
     DeviceHealthEvent.init(),
     DeviceConfiguration.init(),

@@ -15,6 +15,9 @@ import { registryRoutes } from "./routes/registryRoutes";
 import { configurationRoutes } from "./routes/configurationRoutes";
 import { incidentRoutes } from "./routes/incidentRoutes";
 import { deviceProvisioningRoutes } from "./routes/deviceProvisioningRoutes";
+import { enrollmentRoutes } from "./routes/enrollmentRoutes";
+import { internalEnrollmentRoutes } from "./routes/internalEnrollmentRoutes";
+import type { Request } from "express";
 import { isMqttConnected } from "./services/mqttService";
 
 export const app = express();
@@ -22,7 +25,14 @@ export const app = express();
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({ origin: corsOrigins, credentials: true }));
-app.use(express.json({ limit: "32kb" }));
+app.use(
+  express.json({
+    limit: "32kb",
+    verify: (req, _res, buffer) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+    },
+  }),
+);
 app.use(cookieParser());
 app.use(pinoHttp({ logger }));
 
@@ -67,6 +77,26 @@ app.use(
     legacyHeaders: false,
   }),
   deviceProvisioningRoutes,
+);
+app.use(
+  `${env.API_PREFIX}/enrollment`,
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  enrollmentRoutes,
+);
+app.use(
+  `${env.API_PREFIX}/internal`,
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  internalEnrollmentRoutes,
 );
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
