@@ -14,6 +14,7 @@ import { z } from "zod";
 import { enrollmentCommandTopic } from "./mqttTopic";
 import { EnrollmentMqttReceipt } from "../models/EnrollmentMqttReceipt";
 import { AppError } from "../lib/errors";
+import { ingestAuthenticatedRuntimeFrame } from "./runtimeFrameService";
 
 let client: MqttClient | undefined;
 let connected = false;
@@ -21,6 +22,33 @@ let connected = false;
 export function isMqttConnected() {
   return connected && Boolean(client?.connected);
 }
+
+const runtimeFrameEventSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    messageType: z.literal("runtime.frame"),
+    messageId: z
+      .string()
+      .min(8)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    deviceId: z
+      .string()
+      .min(3)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    masterId: z
+      .string()
+      .min(3)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    keyVersion: z.number().int().min(1),
+    frame: z
+      .string()
+      .length(147)
+      .regex(/^[A-Za-z0-9_-]+$/),
+  })
+  .strict();
 
 const enrollmentProofEventSchema = z
   .object({
@@ -66,6 +94,7 @@ export function startMqtt() {
       env.MQTT_HEALTH_TOPIC_ROOT,
       "cg/v1/+/+/masters/+/ack",
       "cg/v1/+/+/masters/+/enrollment/event",
+      "cg/v1/+/+/masters/+/runtime/event",
     ];
     logger.info(
       { topics },
@@ -116,6 +145,33 @@ export function startMqtt() {
                 commandId: ack.commandId,
               },
               "Command acknowledgement rejected",
+            );
+          return;
+        }
+        if (parsedTopic.kind === "runtime-event") {
+          const event = runtimeFrameEventSchema.parse(raw);
+          const result = await ingestAuthenticatedRuntimeFrame(event, {
+            siteId: parsedTopic.siteId,
+            floorId: parsedTopic.floorId,
+            masterId: parsedTopic.masterId,
+          });
+          if (!result.accepted)
+            logger.warn(
+              {
+                result,
+                masterId: parsedTopic.masterId,
+                deviceId: event.deviceId,
+              },
+              "Authenticated runtime frame rejected",
+            );
+          else
+            logger.info(
+              {
+                result,
+                masterId: parsedTopic.masterId,
+                deviceId: event.deviceId,
+              },
+              "Authenticated runtime frame accepted",
             );
           return;
         }

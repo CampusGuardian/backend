@@ -12,6 +12,12 @@ export type ParsedDeviceTopic =
       siteId: string;
       floorId: string;
       masterId: string;
+    }
+  | {
+      kind: "runtime-event";
+      siteId: string;
+      floorId: string;
+      masterId: string;
     };
 
 export function parseDeviceTopic(topic: string): ParsedDeviceTopic | null {
@@ -47,12 +53,13 @@ export function parseDeviceTopic(topic: string): ParsedDeviceTopic | null {
     parts[0] === "cg" &&
     parts[1] === "v1" &&
     parts[4] === "masters" &&
-    parts[6] === "enrollment" &&
     parts[7] === "event"
   ) {
-    const [, , siteId, floorId, , masterId] = parts;
-    if (siteId && floorId && masterId)
+    const [, , siteId, floorId, , masterId, channel] = parts;
+    if (siteId && floorId && masterId && channel === "enrollment")
       return { kind: "enrollment-event", siteId, floorId, masterId };
+    if (siteId && floorId && masterId && channel === "runtime")
+      return { kind: "runtime-event", siteId, floorId, masterId };
   }
   return null;
 }
