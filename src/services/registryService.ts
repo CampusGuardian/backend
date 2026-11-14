@@ -2,6 +2,9 @@ import { Device } from "../models/Device";
 import { Location } from "../models/Location";
 import { AuditEvent } from "../models/AuditEvent";
 import { AppError } from "../lib/errors";
+import { DeviceCredential } from "../models/DeviceCredential";
+import { EnrollmentSession } from "../models/EnrollmentSession";
+import { EnrollmentRecord } from "../models/EnrollmentRecord";
 
 export async function audit(
   actorUserId: string,
@@ -141,13 +144,11 @@ export async function transitionDevice(
   const state = device.commissioningState;
 
   if (action === "claim") {
-    if (state !== "UNCLAIMED")
-      throw new AppError(
-        409,
-        "INVALID_COMMISSIONING_TRANSITION",
-        "Only UNCLAIMED devices can request commissioning",
-      );
-    device.commissioningState = "PENDING_APPROVAL";
+    throw new AppError(
+      410,
+      "CLAIM_SECRET_REQUIRED",
+      "Devices must enter commissioning through one-time claim validation and cryptographic enrollment",
+    );
   } else if (action === "approve") {
     if (state !== "PENDING_APPROVAL")
       throw new AppError(
@@ -155,6 +156,36 @@ export async function transitionDevice(
         "INVALID_COMMISSIONING_TRANSITION",
         "Only PENDING_APPROVAL devices can be approved",
       );
+    if (device.deviceRole === "SENSING_NODE") {
+      const verifiedSession = await EnrollmentSession.findOne({
+        deviceId,
+        status: "PENDING_APPROVAL",
+      })
+        .sort({ proofVerifiedAt: -1 })
+        .lean();
+      if (!verifiedSession)
+        throw new AppError(
+          409,
+          "DEVICE_PROOF_REQUIRED",
+          "A sensing node must pass cryptographic enrollment before approval",
+        );
+      if (verifiedSession.masterId !== details.masterId)
+        throw new AppError(
+          409,
+          "ENROLLMENT_MASTER_MISMATCH",
+          "Device must be assigned to the same Master that relayed its verified enrollment proof",
+        );
+      const activeCredential = await DeviceCredential.exists({
+        deviceId,
+        status: "ACTIVE",
+      });
+      if (!activeCredential)
+        throw new AppError(
+          409,
+          "DEVICE_CREDENTIAL_INACTIVE",
+          "Device credential must be active before approval",
+        );
+    }
     const location = await Location.findOne({
       locationId: details.locationId,
       status: "ACTIVE",
@@ -215,6 +246,22 @@ export async function transitionDevice(
         "Device requires an approved location and Master assignment before activation",
       );
     device.commissioningState = "ACTIVE";
+    if (device.deviceRole === "MASTER") {
+      const activated = await DeviceCredential.updateOne(
+        { deviceId, status: "PENDING" },
+        { $set: { status: "ACTIVE" } },
+      );
+      if (
+        activated.modifiedCount !== 1 &&
+        !(await DeviceCredential.exists({ deviceId, status: "ACTIVE" }))
+      ) {
+        throw new AppError(
+          409,
+          "MASTER_CREDENTIAL_UNAVAILABLE",
+          "Master cannot be activated without a pending device credential",
+        );
+      }
+    }
   } else if (action === "quarantine") {
     if (["RETIRED", "QUARANTINED"].includes(state))
       throw new AppError(
@@ -253,6 +300,30 @@ export async function transitionDevice(
     );
   }
   await device.save();
+  if (action === "approve" && device.deviceRole === "SENSING_NODE") {
+    const verifiedSession = await EnrollmentSession.findOne({
+      deviceId,
+      status: "PENDING_APPROVAL",
+    }).sort({ proofVerifiedAt: -1 });
+    if (verifiedSession) {
+      verifiedSession.status = "APPROVED";
+      verifiedSession.cleanupAt = new Date(
+        Date.now() + 90 * 24 * 60 * 60 * 1000,
+      );
+      await verifiedSession.save();
+      await EnrollmentRecord.updateOne(
+        { sessionId: verifiedSession.sessionId },
+        {
+          $set: {
+            result: "APPROVED",
+            approvedBy: actorUserId,
+            assignedLocation: device.locationId,
+            updatedAt: new Date(),
+          },
+        },
+      );
+    }
+  }
   await audit(
     actorUserId,
     `DEVICE_${action.toUpperCase()}`,
