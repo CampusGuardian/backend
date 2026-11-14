@@ -7,6 +7,13 @@ import { ingestHealth, ingestTelemetry } from "./telemetryService";
 import { logger } from "../lib/logger";
 import { acknowledgementSchema } from "../contracts/configuration";
 import { processAcknowledgement, retryPendingCommands } from "./commandService";
+import { submitDeviceProof } from "./enrollmentService";
+import { Device } from "../models/Device";
+import { DeviceCredential } from "../models/DeviceCredential";
+import { z } from "zod";
+import { enrollmentCommandTopic } from "./mqttTopic";
+import { EnrollmentMqttReceipt } from "../models/EnrollmentMqttReceipt";
+import { AppError } from "../lib/errors";
 
 let client: MqttClient | undefined;
 let connected = false;
@@ -14,6 +21,30 @@ let connected = false;
 export function isMqttConnected() {
   return connected && Boolean(client?.connected);
 }
+
+const enrollmentProofEventSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    messageType: z.literal("enrollment.proof"),
+    messageId: z.string().uuid(),
+    sessionId: z.string().uuid(),
+    deviceId: z
+      .string()
+      .min(3)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    protocolVersion: z.literal("CG-ENROLLMENT-HMAC-SHA256-V1"),
+    challenge: z
+      .string()
+      .length(43)
+      .regex(/^[A-Za-z0-9_-]{43}$/),
+    proof: z
+      .string()
+      .length(43)
+      .regex(/^[A-Za-z0-9_-]{43}$/),
+    keyVersion: z.number().int().min(1),
+  })
+  .strict();
 
 export function startMqtt() {
   client = mqtt.connect(env.MQTT_URL, {
@@ -34,6 +65,7 @@ export function startMqtt() {
       env.MQTT_TOPIC_ROOT,
       env.MQTT_HEALTH_TOPIC_ROOT,
       "cg/v1/+/+/masters/+/ack",
+      "cg/v1/+/+/masters/+/enrollment/event",
     ];
     logger.info(
       { topics },
@@ -72,7 +104,7 @@ export function startMqtt() {
         if (parsedTopic.kind === "ack") {
           const ack = acknowledgementSchema.parse(raw);
           const result = await processAcknowledgement(ack, {
-            masterId: parsedTopic.masterId!,
+            masterId: parsedTopic.masterId,
             siteId: parsedTopic.siteId,
             floorId: parsedTopic.floorId,
           });
@@ -85,6 +117,110 @@ export function startMqtt() {
               },
               "Command acknowledgement rejected",
             );
+          return;
+        }
+        if (parsedTopic.kind === "enrollment-event") {
+          const event = enrollmentProofEventSchema.parse(raw);
+          const master = await Device.findOne({
+            deviceId: parsedTopic.masterId,
+            deviceRole: "MASTER",
+            commissioningState: "ACTIVE",
+            siteId: parsedTopic.siteId,
+            floorId: parsedTopic.floorId,
+          }).lean();
+          const masterCredential = await DeviceCredential.exists({
+            deviceId: parsedTopic.masterId,
+            status: "ACTIVE",
+          });
+          if (!master || !masterCredential) {
+            logger.warn(
+              { masterId: parsedTopic.masterId, sessionId: event.sessionId },
+              "Enrollment event from inactive or incorrectly scoped Master rejected",
+            );
+            return;
+          }
+          const receiptExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+          let receipt: any;
+          try {
+            receipt = await EnrollmentMqttReceipt.create({
+              masterId: parsedTopic.masterId,
+              messageId: event.messageId,
+              sessionId: event.sessionId,
+              deviceId: event.deviceId,
+              status: "PROCESSING",
+              expiresAt: receiptExpiry,
+            });
+          } catch (error: any) {
+            if (error?.code !== 11000) throw error;
+            const prior = await EnrollmentMqttReceipt.findOne({
+              masterId: parsedTopic.masterId,
+              messageId: event.messageId,
+            });
+            const staleProcessing =
+              prior?.status === "PROCESSING" &&
+              prior.updatedAt < new Date(Date.now() - 30_000);
+            if (
+              !prior ||
+              (prior.status !== "RETRYABLE_FAILURE" && !staleProcessing)
+            ) {
+              logger.info(
+                {
+                  masterId: parsedTopic.masterId,
+                  messageId: event.messageId,
+                  receiptStatus: prior?.status ?? "UNKNOWN",
+                },
+                "Duplicate enrollment proof event ignored",
+              );
+              return;
+            }
+            receipt = await EnrollmentMqttReceipt.findOneAndUpdate(
+              {
+                masterId: parsedTopic.masterId,
+                messageId: event.messageId,
+                status: prior.status,
+                ...(staleProcessing
+                  ? { updatedAt: { $lt: new Date(Date.now() - 30_000) } }
+                  : {}),
+              },
+              { $set: { status: "PROCESSING", failureCode: null } },
+              { new: true },
+            );
+            if (!receipt) return;
+          }
+          try {
+            const result = await submitDeviceProof(
+              event.sessionId,
+              parsedTopic.masterId,
+              event,
+              event.messageId,
+            );
+            await EnrollmentMqttReceipt.updateOne(
+              { _id: receipt._id, status: "PROCESSING" },
+              { $set: { status: "PROCESSED" } },
+            );
+            logger.info(
+              {
+                masterId: parsedTopic.masterId,
+                sessionId: event.sessionId,
+                deviceId: event.deviceId,
+                status: result.status,
+              },
+              "Master enrollment proof processed",
+            );
+          } catch (error) {
+            const terminal = error instanceof AppError && error.status < 500;
+            await EnrollmentMqttReceipt.updateOne(
+              { _id: receipt._id, status: "PROCESSING" },
+              {
+                $set: {
+                  status: terminal ? "REJECTED" : "RETRYABLE_FAILURE",
+                  failureCode:
+                    error instanceof AppError ? error.code : "INTERNAL_ERROR",
+                },
+              },
+            );
+            throw error;
+          }
           return;
         }
         const topicContext = {
@@ -133,7 +269,9 @@ export function startMqtt() {
 export async function stopMqtt() {
   if (!client) return;
   connected = false;
-  await new Promise<void>((resolve) => client!.end(false, {}, resolve));
+  await new Promise<void>((resolve) =>
+    client!.end(false, {}, () => resolve()),
+  );
   client = undefined;
 }
 
@@ -144,6 +282,26 @@ export async function publishCommand(
   if (!client || !client.connected)
     throw new Error("MQTT broker is not connected");
   const topic = `cg/v1/${job.siteId}/${job.floorId}/masters/${job.masterId}/command`;
+  await publishJson(topic, envelope);
+}
+
+export async function publishEnrollmentChallenge(
+  master: { siteId?: string | null; floorId?: string | null; deviceId: string },
+  envelope: Record<string, unknown>,
+) {
+  if (!master.siteId || !master.floorId)
+    throw new Error("Master is missing site/floor routing assignment");
+  const topic = enrollmentCommandTopic(
+    master.siteId,
+    master.floorId,
+    master.deviceId,
+  );
+  await publishJson(topic, envelope);
+}
+
+async function publishJson(topic: string, envelope: Record<string, unknown>) {
+  if (!client || !client.connected)
+    throw new Error("MQTT broker is not connected");
   await new Promise<void>((resolve, reject) => {
     client!.publish(
       topic,
