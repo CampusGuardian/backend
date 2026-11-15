@@ -19,7 +19,7 @@ const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .default("http://localhost:3000,http://localhost:8081"),
-  MQTT_URL: z.string().default("mqtt://127.0.0.1:1883"),
+  MQTT_URL: z.string().default("mqtts://127.0.0.1:8883"),
   MQTT_USERNAME: z.string().optional().default(""),
   MQTT_PASSWORD: z.string().optional().default(""),
   MQTT_TLS_CA_FILE: z.string().optional().default(""),
@@ -32,8 +32,6 @@ const envSchema = z.object({
       "MQTT_PROTOCOL_VERSION must be 4 (MQTT 3.1.1) or 5 (MQTT 5)",
     )
     .default(4),
-  MQTT_TOPIC_ROOT: z.string().default("cg/+/+/+/+/telemetry"),
-  MQTT_HEALTH_TOPIC_ROOT: z.string().default("cg/+/+/+/+/status"),
   DEVICE_STALE_AFTER_SECONDS: z.coerce.number().int().min(10).default(30),
   DEVICE_OFFLINE_AFTER_SECONDS: z.coerce.number().int().min(20).default(120),
   DEVICE_HEALTH_REFRESH_SECONDS: z.coerce.number().int().min(5).default(10),
