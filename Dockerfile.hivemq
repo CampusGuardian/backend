@@ -5,13 +5,17 @@ USER root
 RUN rm -rf /opt/hivemq/extensions/hivemq-allow-all-extension
 COPY hivemq/extensions/ /opt/hivemq/extensions/
 COPY hivemq/config.xml /opt/hivemq/conf/config.xml
+COPY hivemq/examples/extension-config.xml /tmp/cg-extension-config.xml
+COPY hivemq/generated/credentials.xml /tmp/cg-credentials.xml
 RUN set -eu; \
     RBAC_JAR="$(find /opt/hivemq/extensions -type f -name 'hivemq-file-rbac-extension-*.jar' -print -quit)"; \
     test -n "$RBAC_JAR"; \
-    RBAC_CONF="$(dirname "$RBAC_JAR")/conf"; \
-    test -f "$RBAC_CONF/extension-config.xml"; \
-    test -f "$RBAC_CONF/credentials.xml"; \
-    ! grep -q 'REPLACE_WITH_HASH' "$RBAC_CONF/credentials.xml"; \
+    RBAC_LIB_DIR="$(dirname "$RBAC_JAR")"; \
+    if [ -d "$RBAC_LIB_DIR/../conf" ]; then RBAC_CONF="$RBAC_LIB_DIR/../conf"; else RBAC_CONF="$RBAC_LIB_DIR/conf"; fi; \
+    mkdir -p "$RBAC_CONF"; \
+    cp /tmp/cg-extension-config.xml "$RBAC_CONF/extension-config.xml"; \
+    cp /tmp/cg-credentials.xml "$RBAC_CONF/credentials.xml"; \
+    ! grep -q 'REPLACE_WITH_EXTENSION_HASH' "$RBAC_CONF/credentials.xml"; \
     test -f /opt/hivemq/conf/config.xml
 # HiveMQ's base image runtime user is restored for normal operation.
 USER hivemq
