@@ -13,7 +13,8 @@
     "verify:env": "node scripts/verify-env.mjs",
     "smoke": "node scripts/smoke-test.mjs",
     "mqtt:certs": "sh scripts/generate-hivemq-dev-certs.sh",
-    "migrate:credential-index": "node scripts/migrate-device-credential-index.mjs"
+    "migrate:credential-index": "node scripts/migrate-device-credential-index.mjs",
+    "verify:phase10": "node scripts/verify-phase10-contracts.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

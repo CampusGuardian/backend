@@ -67,6 +67,7 @@ async function dispatchChallenge(sessionId: string) {
     challenge: challenge.challenge,
     keyVersion: challenge.keyVersion,
     expiresAt: challenge.expiresAt.toISOString(),
+    expiresAtUnixMs: challenge.expiresAt.getTime(),
   };
   await publishEnrollmentChallenge(master, envelope);
   return {
