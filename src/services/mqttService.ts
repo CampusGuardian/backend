@@ -8,6 +8,7 @@ import { processAcknowledgement, retryPendingCommands } from "./commandService";
 import { submitDeviceProof } from "./enrollmentService";
 import { Device } from "../models/Device";
 import { DeviceCredential } from "../models/DeviceCredential";
+import { MasterBrokerCredential } from "../models/MasterBrokerCredential";
 import { z } from "zod";
 import { enrollmentCommandTopic } from "./mqttTopic";
 import { EnrollmentMqttReceipt } from "../models/EnrollmentMqttReceipt";
@@ -106,6 +107,12 @@ export function startMqtt() {
       } else {
         connected = true;
         logger.info("MQTT subscriptions established");
+        void publishAllMasterQuarantineSnapshots().catch((err) =>
+          logger.error(
+            { err },
+            "Initial Master quarantine snapshot synchronization failed",
+          ),
+        );
       }
     });
   });
@@ -183,6 +190,11 @@ export function startMqtt() {
           const masterCredential = await DeviceCredential.exists({
             deviceId: parsedTopic.masterId,
             status: "ACTIVE",
+            $or: [
+              { acceptUntil: null },
+              { acceptUntil: { $exists: false } },
+              { acceptUntil: { $gt: new Date() } },
+            ],
           });
           if (!master || !masterCredential) {
             logger.warn(
@@ -306,8 +318,8 @@ export function startMqtt() {
 export async function stopMqtt() {
   if (!client) return;
   connected = false;
-  await new Promise<void>((resolve, reject) =>
-    client!.end(false, {}, (err) => (err ? reject(err) : resolve())),
+  await new Promise<void>((resolve) =>
+    client!.end(false, {}, () => resolve()),
   );
   client = undefined;
 }
@@ -320,6 +332,67 @@ export async function publishCommand(
     throw new Error("MQTT broker is not connected");
   const topic = `cg/v1/${job.siteId}/${job.floorId}/masters/${job.masterId}/command`;
   await publishJson(topic, envelope);
+}
+
+async function publishAllMasterQuarantineSnapshots() {
+  const masters = await Device.find({
+    deviceRole: "MASTER",
+    commissioningState: "ACTIVE",
+  })
+    .select("deviceId")
+    .lean();
+  for (const master of masters) {
+    try {
+      await publishMasterQuarantineSnapshot(master.deviceId);
+    } catch (err) {
+      logger.warn(
+        { err, masterId: master.deviceId },
+        "Master quarantine snapshot could not be synchronized",
+      );
+    }
+  }
+}
+
+export async function publishMasterQuarantineSnapshot(masterId: string) {
+  if (!client || !client.connected)
+    throw new Error("MQTT broker is not connected");
+  const master = await Device.findOne({
+    deviceId: masterId,
+    deviceRole: "MASTER",
+    siteId: { $type: "string" },
+    floorId: { $type: "string" },
+  })
+    .select("deviceId siteId floorId commissioningState")
+    .lean();
+  if (!master || !master.siteId || !master.floorId)
+    throw new Error("Master routing assignment is unavailable");
+  const brokerCredential = await MasterBrokerCredential.exists({
+    masterId,
+    status: "ACTIVE",
+  });
+  if (!brokerCredential || master.commissioningState !== "ACTIVE")
+    throw new Error("Master is not authorized to receive quarantine snapshots");
+  const quarantined = await Device.find({
+    masterId,
+    commissioningState: { $in: ["QUARANTINED", "RETIRED"] },
+  })
+    .select("deviceId")
+    .lean();
+  if (quarantined.length > 64)
+    throw new Error(
+      "Quarantine snapshot exceeds the Master firmware capacity of 64 devices",
+    );
+  const topic = `cg/v1/${master.siteId}/${master.floorId}/masters/${masterId}/command`;
+  await publishJson(
+    topic,
+    {
+      schemaVersion: 1,
+      commandType: "device.quarantine.snapshot",
+      generatedAt: new Date().toISOString(),
+      deviceIds: quarantined.map((d) => d.deviceId).sort(),
+    },
+    true,
+  );
 }
 
 export async function publishEnrollmentChallenge(
@@ -336,14 +409,18 @@ export async function publishEnrollmentChallenge(
   await publishJson(topic, envelope);
 }
 
-async function publishJson(topic: string, envelope: Record<string, unknown>) {
+async function publishJson(
+  topic: string,
+  envelope: Record<string, unknown>,
+  retain = false,
+) {
   if (!client || !client.connected)
     throw new Error("MQTT broker is not connected");
   await new Promise<void>((resolve, reject) => {
     client!.publish(
       topic,
       JSON.stringify(envelope),
-      { qos: 1, retain: false },
+      { qos: 1, retain },
       (error) => (error ? reject(error) : resolve()),
     );
   });

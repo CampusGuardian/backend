@@ -5,6 +5,7 @@ import { AppError } from "../lib/errors";
 import { DeviceCredential } from "../models/DeviceCredential";
 import { EnrollmentSession } from "../models/EnrollmentSession";
 import { EnrollmentRecord } from "../models/EnrollmentRecord";
+import { publishMasterQuarantineSnapshot } from "./mqttService";
 
 export async function audit(
   actorUserId: string,
@@ -178,6 +179,11 @@ export async function transitionDevice(
       const activeCredential = await DeviceCredential.exists({
         deviceId,
         status: "ACTIVE",
+        $or: [
+          { acceptUntil: null },
+          { acceptUntil: { $exists: false } },
+          { acceptUntil: { $gt: new Date() } },
+        ],
       });
       if (!activeCredential)
         throw new AppError(
@@ -253,7 +259,15 @@ export async function transitionDevice(
       );
       if (
         activated.modifiedCount !== 1 &&
-        !(await DeviceCredential.exists({ deviceId, status: "ACTIVE" }))
+        !(await DeviceCredential.exists({
+          deviceId,
+          status: "ACTIVE",
+          $or: [
+            { acceptUntil: null },
+            { acceptUntil: { $exists: false } },
+            { acceptUntil: { $gt: new Date() } },
+          ],
+        }))
       ) {
         throw new AppError(
           409,
@@ -334,5 +348,15 @@ export async function transitionDevice(
     details.reason,
     requestId,
   );
+  if (
+    device.masterId &&
+    ["activate", "quarantine", "retire"].includes(action)
+  ) {
+    try {
+      await publishMasterQuarantineSnapshot(device.masterId);
+    } catch {
+      /* Registry state is authoritative; startup reconciliation republishes retained snapshots. */
+    }
+  }
   return device;
 }

@@ -57,6 +57,11 @@ export async function startEnrollment(
   const masterCredential = await DeviceCredential.findOne({
     deviceId: input.masterId,
     status: "ACTIVE",
+    $or: [
+      { acceptUntil: null },
+      { acceptUntil: { $exists: false } },
+      { acceptUntil: { $gt: new Date() } },
+    ],
   }).lean();
   if (!masterCredential)
     throw new AppError(
