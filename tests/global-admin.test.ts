@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isGlobalAdmin } from "../src/authz/globalAdmin";
+import { isGlobalAdmin } from "../src/auth/globalAdmin";
 import type { AuthPrincipal } from "../src/services/authService";
 
 const principal = (role: AuthPrincipal["role"], global: boolean): AuthPrincipal => ({

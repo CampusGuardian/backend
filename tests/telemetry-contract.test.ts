@@ -3,22 +3,32 @@ import { telemetrySchema } from "../src/contracts/telemetry";
 
 const valid = {
   schemaVersion: 1,
+  messageType: "telemetry",
   messageId: "message-12345678",
   deviceId: "CG-NODE-00017",
   masterId: "CG-MASTER-00001",
-  nodeType: "ROOM",
-  siteId: "SITE01",
-  buildingId: "BUILDING01",
-  floorId: "FLOOR01",
-  locationId: "ROOM102",
-  firmwareVersion: "1.0.0",
-  protocolVersion: "1.0",
+  bootId: "boot-12345678",
   sequence: 1,
-  bootId: "boot-1",
+  protocolVersion: "1.0",
+  firmwareVersion: "1.0.0",
+  configVersion: 1,
   uptimeMs: 1000,
   eventTime: null,
   masterReceivedAt: "2026-10-25T10:00:00.000Z",
-  readings: { temperatureC: 25.2, humidityPct: 50, rainDetected: false }
+
+  readings: {
+    temperatureC: 25.2,
+    humidityPct: 50,
+    rainDetected: false,
+  },
+
+  sensorStates: {
+    temperatureSensor: {
+      state: "OK",
+      quality: "VALID",
+      sampleAgeMs: 1000,
+    },
+  },
 };
 
 describe("telemetry contract", () => {
@@ -27,10 +37,14 @@ describe("telemetry contract", () => {
   });
 
   it("rejects unsupported schema versions", () => {
-    expect(() => telemetrySchema.parse({ ...valid, schemaVersion: 2 })).toThrow();
+    expect(() =>
+      telemetrySchema.parse({ ...valid, schemaVersion: 2 }),
+    ).toThrow();
   });
 
   it("rejects unexpected fields", () => {
-    expect(() => telemetrySchema.parse({ ...valid, password: "nope" })).toThrow();
+    expect(() =>
+      telemetrySchema.parse({ ...valid, password: "nope" }),
+    ).toThrow();
   });
 });
