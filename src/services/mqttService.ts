@@ -2,8 +2,6 @@ import mqtt, { type MqttClient } from "mqtt";
 import { readFileSync } from "node:fs";
 import { parseDeviceTopic } from "./mqttTopic";
 import { env } from "../config/env";
-import { healthMessageSchema, telemetrySchema } from "../contracts/telemetry";
-import { ingestHealth, ingestTelemetry } from "./telemetryService";
 import { logger } from "../lib/logger";
 import { acknowledgementSchema } from "../contracts/configuration";
 import { processAcknowledgement, retryPendingCommands } from "./commandService";
@@ -90,15 +88,13 @@ export function startMqtt() {
   client.on("connect", () => {
     connected = false;
     const topics = [
-      env.MQTT_TOPIC_ROOT,
-      env.MQTT_HEALTH_TOPIC_ROOT,
       "cg/v1/+/+/masters/+/ack",
       "cg/v1/+/+/masters/+/enrollment/event",
       "cg/v1/+/+/masters/+/runtime/event",
     ];
     logger.info(
       { topics },
-      "MQTT connected; subscribing to telemetry, device status and command acknowledgements",
+      "MQTT connected; subscribing to Master acknowledgements, enrollment events and authenticated runtime frames",
     );
     void retryPendingCommands().catch((err) =>
       logger.error({ err }, "Pending command dispatch failed"),
@@ -279,29 +275,14 @@ export function startMqtt() {
           }
           return;
         }
-        const topicContext = {
-          siteId: parsedTopic.siteId,
-          floorId: parsedTopic.floorId,
-          nodeType: parsedTopic.nodeType!,
-          deviceId: parsedTopic.deviceId!,
-        };
-        if (parsedTopic.kind === "telemetry") {
-          const message = telemetrySchema.parse(raw);
-          const result = await ingestTelemetry(message, topicContext);
-          if (!result.accepted)
-            logger.warn(
-              { result, deviceId: parsedTopic.deviceId },
-              "Telemetry rejected",
-            );
-        } else {
-          const message = healthMessageSchema.parse(raw);
-          const result = await ingestHealth(message, topicContext);
-          if (!result.accepted)
-            logger.warn(
-              { result, deviceId: parsedTopic.deviceId },
-              "Device health message rejected",
-            );
+        if (parsedTopic.kind === "telemetry" || parsedTopic.kind === "status") {
+          logger.warn(
+            { topic },
+            "Legacy unauthenticated telemetry/status topic is not subscribed or accepted",
+          );
+          return;
         }
+        logger.warn({ topic }, "Unsupported MQTT topic kind rejected");
       } catch (err) {
         logger.warn({ err, topic }, "Invalid MQTT device message");
       }
@@ -325,8 +306,8 @@ export function startMqtt() {
 export async function stopMqtt() {
   if (!client) return;
   connected = false;
-  await new Promise<void>((resolve) =>
-    client!.end(false, {}, () => resolve()),
+  await new Promise<void>((resolve, reject) =>
+    client!.end(false, {}, (err) => (err ? reject(err) : resolve())),
   );
   client = undefined;
 }
