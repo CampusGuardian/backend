@@ -10,7 +10,7 @@ export interface ProvisionDeviceInput {
   hardwareFamily: "ESP8266" | "ESP32" | "ESP32_C3";
   hardwareModel?: string;
   deviceRole: "MASTER" | "SENSING_NODE";
-  nodeType: "ROOM" | "WATER" ;
+  nodeType: "ROOM" | "WATER" | "LAUNDRY";
   firmwareVersion?: string | null;
   protocolVersion?: string | null;
   schemaVersion: number;
