@@ -20,6 +20,7 @@ import { EnrollmentRecord } from "./models/EnrollmentRecord";
 import { MasterRequestNonce } from "./models/MasterRequestNonce";
 import { EnrollmentMqttReceipt } from "./models/EnrollmentMqttReceipt";
 import { DeviceRuntimeFrame } from "./models/DeviceRuntimeFrame";
+import { MasterBrokerCredential } from "./models/MasterBrokerCredential";
 import { retryPendingCommands } from "./services/commandService";
 
 async function main() {
@@ -35,6 +36,7 @@ async function main() {
     MasterRequestNonce.init(),
     EnrollmentMqttReceipt.init(),
     DeviceRuntimeFrame.init(),
+    MasterBrokerCredential.init(),
     Telemetry.init(),
     DeviceHealthEvent.init(),
     DeviceConfiguration.init(),

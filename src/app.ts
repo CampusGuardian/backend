@@ -17,6 +17,7 @@ import { incidentRoutes } from "./routes/incidentRoutes";
 import { deviceProvisioningRoutes } from "./routes/deviceProvisioningRoutes";
 import { enrollmentRoutes } from "./routes/enrollmentRoutes";
 import { internalEnrollmentRoutes } from "./routes/internalEnrollmentRoutes";
+import { mqttSecurityRoutes } from "./routes/mqttSecurityRoutes";
 import type { Request } from "express";
 import { isMqttConnected } from "./services/mqttService";
 
@@ -42,13 +43,11 @@ app.get("/ready", async (_req, res) => {
   const mongoReady = mongoose.default.connection.readyState === 1;
   const mqttReady = isMqttConnected();
   const ready = mongoReady && mqttReady;
-  res
-    .status(ready ? 200 : 503)
-    .json({
-      status: ready ? "ready" : "not_ready",
-      mongo: mongoReady ? "connected" : "disconnected",
-      mqtt: mqttReady ? "connected" : "disconnected",
-    });
+  res.status(ready ? 200 : 503).json({
+    status: ready ? "ready" : "not_ready",
+    mongo: mongoReady ? "connected" : "disconnected",
+    mqtt: mqttReady ? "connected" : "disconnected",
+  });
 });
 
 app.get(env.API_PREFIX, (_req, res) => {
@@ -67,6 +66,16 @@ app.use(
     legacyHeaders: false,
   }),
   authRoutes,
+);
+app.use(
+  `${env.API_PREFIX}/admin/mqtt`,
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+  mqttSecurityRoutes,
 );
 app.use(
   `${env.API_PREFIX}/admin`,
