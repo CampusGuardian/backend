@@ -8,26 +8,42 @@ const backend = path.resolve(here, "..");
 const firmware = path.resolve(backend, "..", "..", "firmware");
 const read = (p) => fs.readFileSync(p, "utf8");
 
-const enrollmentCrypto = read(path.join(backend, "src/crypto/enrollmentProof.ts"));
-const enrollmentRoutes = read(path.join(backend, "src/routes/enrollmentRoutes.ts"));
+const enrollmentCrypto = read(
+  path.join(backend, "src/crypto/enrollmentProof.ts"),
+);
+const enrollmentRoutes = read(
+  path.join(backend, "src/routes/enrollmentRoutes.ts"),
+);
 const mqttTopics = read(path.join(backend, "src/services/mqttTopic.ts"));
 const mqttService = read(path.join(backend, "src/services/mqttService.ts"));
 const runtimeTs = read(path.join(backend, "src/crypto/runtimeFrame.ts"));
 const runtimeCpp = read(path.join(firmware, "include/cg/runtime_frame.h"));
 const enrollCpp = read(path.join(firmware, "include/cg/enrollment_crypto.h"));
-const enrollFrameCpp = read(path.join(firmware, "include/cg/enrollment_frame.h"));
-const relayCpp = read(path.join(firmware, "include/cg/master_enrollment_relay.h"));
+const enrollFrameCpp = read(
+  path.join(firmware, "include/cg/enrollment_frame.h"),
+);
+const relayCpp = read(
+  path.join(firmware, "include/cg/master_enrollment_relay.h"),
+);
 const masterEspNow = read(path.join(firmware, "src/master/espnow.cpp"));
 const masterMqtt = read(path.join(firmware, "src/master/mqtt_gateway.cpp"));
 const masterMain = read(path.join(firmware, "src/master/main.cpp"));
-const secrets = fs.readdirSync(path.join(firmware, "include/cg")).filter((x) => /^secrets\.h$/i.test(x));
+const secrets = fs
+  .readdirSync(path.join(firmware, "include/cg"))
+  .filter((x) => /^secrets\.h$/i.test(x));
 
 assert.match(enrollmentCrypto, /CG-ENROLLMENT-HMAC-SHA256-V1/);
 assert.match(enrollCpp, /CG-ENROLLMENT-HMAC-SHA256-V1/);
 assert.match(enrollmentCrypto, /CAMPUS-GUARDIAN-ENROLLMENT-PROOF-V1/);
 assert.match(enrollCpp, /CAMPUS-GUARDIAN-ENROLLMENT-PROOF-V1/);
-assert.match(enrollFrameCpp, /kFrameSize=kHeaderBytes\+kDeviceIdBytes\+kSessionIdBytes\+kMasterIdBytes/);
-assert.match(enrollmentRoutes, /expiresAtUnixMs:\s*challenge\.expiresAt\.getTime\(\)/);
+assert.match(
+  enrollFrameCpp,
+  /kFrameSize=kHeaderBytes\+kDeviceIdBytes\+kSessionIdBytes\+kMasterIdBytes/,
+);
+assert.match(
+  enrollmentRoutes,
+  /expiresAtUnixMs:\s*challenge\.expiresAt\.getTime\(\)/,
+);
 assert.match(enrollmentRoutes, /publishEnrollmentChallenge/);
 assert.match(mqttTopics, /\/enrollment\/command/);
 assert.match(mqttTopics, /channel === "enrollment"/);
