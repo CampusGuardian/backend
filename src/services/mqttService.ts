@@ -1,12 +1,14 @@
 import mqtt, { type MqttClient } from "mqtt";
 import { readFileSync } from "node:fs";
-import { parseDeviceTopic } from "./mqttTopic";
+import { parseDeviceTopic, expoMasterTopic } from "./mqttTopic";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
 import { acknowledgementSchema } from "../contracts/configuration";
 import { processAcknowledgement, retryPendingCommands } from "./commandService";
 import { submitDeviceProof } from "./enrollmentService";
 import { Device } from "../models/Device";
+import { DemoTelemetry } from "../models/DemoTelemetry";
+import { DeviceConfiguration } from "../models/DeviceConfiguration";
 import { DeviceCredential } from "../models/DeviceCredential";
 import { MasterBrokerCredential } from "../models/MasterBrokerCredential";
 import { z } from "zod";
@@ -110,6 +112,10 @@ export function startMqtt() {
   client.on("connect", () => {
     connected = false;
     const topics = [
+      `${env.MQTT_TOPIC_ROOT}/+/masters/+/ack`,
+      `${env.MQTT_TOPIC_ROOT}/+/masters/+/discovery`,
+      `${env.MQTT_TOPIC_ROOT}/+/masters/+/telemetry`,
+      `${env.MQTT_TOPIC_ROOT}/+/masters/+/status`,
       "cg/v1/+/+/masters/+/ack",
       "cg/v1/+/+/masters/+/enrollment/event",
       "cg/v1/+/+/masters/+/runtime/event",
@@ -154,12 +160,73 @@ export function startMqtt() {
           logger.warn({ topic }, "Invalid device message topic rejected");
           return;
         }
+        if (parsedTopic.kind === "discovery") {
+          const event = z.object({
+            type: z.literal("node.discovered"), schemaVersion: z.literal(1),
+            masterId: z.string().min(3).max(64), deviceId: z.string().min(3).max(64),
+            macAddress: z.string().max(24).optional(),
+            hardware: z.enum(["ESP8266", "ESP32", "ESP32_C3"]).default("ESP8266"),
+            firmwareVersion: z.string().max(40).optional()
+          }).strict().parse(raw);
+          if (event.masterId !== parsedTopic.masterId) throw new Error("Master identity does not match topic");
+          const node = await Device.findOneAndUpdate(
+            { deviceId: event.deviceId },
+            { $set: { hardwareFamily: event.hardware, deviceRole: "SENSING_NODE",
+              nodeType: "ROOM", masterId: event.masterId, status: "ONLINE",
+              lastSeen: new Date(), firmwareVersion: event.firmwareVersion ?? null,
+              ...(event.macAddress ? { capabilities: [`MAC:${event.macAddress}`] } : {}) },
+              $setOnInsert: { commissioningState: "UNCLAIMED", configVersion: 0 } },
+            { upsert: true, new: true, setDefaultsOnInsert: true }
+          );
+          logger.info({ deviceId: node.deviceId, masterId: event.masterId }, "Expo node discovery registered");
+          return;
+        }
+        if (parsedTopic.kind === "telemetry") {
+          const event = z.object({
+            type: z.literal("node.telemetry"), schemaVersion: z.literal(1),
+            masterId: z.string().min(3).max(64), deviceId: z.string().min(3).max(64),
+            profile: z.enum(["ROOM", "WATER"]), siteId: z.string().min(1),
+            buildingId: z.string().min(1), floorId: z.string().min(1),
+            locationId: z.string().min(1), sequence: z.number().int().min(0),
+            readings: z.record(z.union([z.number(), z.string(), z.boolean(), z.null()]))
+          }).strict().parse(raw);
+          if (event.masterId !== parsedTopic.masterId || event.siteId !== parsedTopic.siteId) throw new Error("Telemetry routing identity mismatch");
+          const node = await Device.findOne({ deviceId: event.deviceId, masterId: event.masterId });
+          if (!node) throw new Error("Telemetry from undiscovered node rejected");
+          const receivedAt = new Date();
+          await DemoTelemetry.create({ deviceId: event.deviceId, masterId: event.masterId, profile: event.profile, sequence: event.sequence, readings: event.readings, receivedAt });
+          node.status = "ONLINE"; node.lastSeen = receivedAt; node.siteId = event.siteId;
+          node.buildingId = event.buildingId; node.floorId = event.floorId; node.locationId = event.locationId;
+          node.nodeType = event.profile; node.latestTelemetry = { ...event.readings, sequence: event.sequence, receivedAt };
+          await node.save();
+          logger.info({ deviceId: event.deviceId, profile: event.profile }, "Expo telemetry accepted");
+          return;
+        }
+        if (parsedTopic.kind === "status") {
+          const event = z.object({ type: z.literal("master.status"), schemaVersion: z.literal(1), masterId: z.string(), status: z.string().optional() }).parse(raw);
+          if (event.masterId !== parsedTopic.masterId) throw new Error("Master identity mismatch");
+          logger.info({ masterId: event.masterId, status: event.status }, "Expo Master status received");
+          return;
+        }
         if (parsedTopic.kind === "ack") {
+          if (raw?.type === "node.configure.result") {
+            const ack = z.object({ type: z.literal("node.configure.result"), commandId: z.string().min(1), deviceId: z.string(), configVersion: z.number().int().min(1), success: z.boolean(), message: z.string().max(240).optional() }).strict().parse(raw);
+            const device = await Device.findOne({ deviceId: ack.deviceId, masterId: parsedTopic.masterId, configVersion: ack.configVersion });
+            const config = await DeviceConfiguration.findOne({ deviceId: ack.deviceId, desiredConfigVersion: ack.configVersion });
+            if (!device || !config) throw new Error("No matching pending configuration for acknowledgement");
+            if (ack.success) {
+              config.appliedConfigVersion = ack.configVersion; config.appliedSettings = config.desiredSettings;
+              device.commissioningState = "ACTIVE"; device.status = "ONLINE";
+            } else { device.commissioningState = "UNCLAIMED"; }
+            await Promise.all([config.save(), device.save()]);
+            logger.info({ deviceId: ack.deviceId, success: ack.success, configVersion: ack.configVersion }, "Expo commissioning result processed");
+            return;
+          }
           const ack = acknowledgementSchema.parse(raw);
           const result = await processAcknowledgement(ack, {
             masterId: parsedTopic.masterId,
             siteId: parsedTopic.siteId,
-            floorId: parsedTopic.floorId,
+            floorId: parsedTopic.floorId ?? "",
           });
           if (!result.accepted)
             logger.warn(
@@ -176,7 +243,7 @@ export function startMqtt() {
           const event = runtimeFrameEventSchema.parse(raw);
           const result = await ingestAuthenticatedRuntimeFrame(event, {
             siteId: parsedTopic.siteId,
-            floorId: parsedTopic.floorId,
+            floorId: parsedTopic.floorId ?? "",
             masterId: parsedTopic.masterId,
           });
           if (!result.accepted)
@@ -206,7 +273,7 @@ export function startMqtt() {
             deviceRole: "MASTER",
             commissioningState: "ACTIVE",
             siteId: parsedTopic.siteId,
-            floorId: parsedTopic.floorId,
+            floorId: parsedTopic.floorId ?? "",
           }).lean();
           const masterCredential = await DeviceCredential.exists({
             deviceId: parsedTopic.masterId,
@@ -343,6 +410,11 @@ export async function stopMqtt() {
     client!.end(false, {}, () => resolve()),
   );
   client = undefined;
+}
+
+export async function publishExpoCommissioningCommand(input: { siteId: string; masterId: string; envelope: Record<string, unknown> }) {
+  const topic = expoMasterTopic(input.siteId, input.masterId, "command", env.MQTT_TOPIC_ROOT);
+  await publishJson(topic, input.envelope);
 }
 
 export async function publishCommand(

@@ -7,6 +7,8 @@ import { Location } from "../models/Location";
 import { DeviceConfiguration } from "../models/DeviceConfiguration";
 import { DemoTelemetry } from "../models/DemoTelemetry";
 import { authenticate } from "../middleware/authenticate";
+import { env } from "../config/env";
+import { publishExpoCommissioningCommand } from "../services/mqttService";
 
 export const demoRoutes = Router();
 
@@ -23,15 +25,26 @@ const profileSchema = z.enum(["ROOM", "WATER", "LAUNDRY"]);
 
 // Seed a small location tree without requiring the production admin workflow.
 demoRoutes.post("/setup", async (req, res) => {
-  const input = z.object({ siteId: locationIdSchema.default("EXPO_SITE"), buildingId: locationIdSchema.default("BLOCK_A"), floorId: locationIdSchema.default("FLOOR_1"), rooms: z.array(z.string().trim().min(1).max(64)).default(["ROOM_101", "ROOM_102", "WATER_TANK"]) }).strict().parse(req.body ?? {});
-  const rows = [
+  const input = z.object({
+    siteId: locationIdSchema.default(env.EXPO_SITE_ID),
+    buildingId: locationIdSchema.default(env.EXPO_BUILDING_ID),
+    floors: z.array(z.object({ floorId: locationIdSchema, rooms: z.array(locationIdSchema) })).default([
+      { floorId: "FLOOR_1", rooms: ["ROOM_101"] },
+      { floorId: "FLOOR_2", rooms: ["ROOM_201"] },
+    ]),
+    waterLocationId: locationIdSchema.default("WATER_MAIN"),
+  }).strict().parse(req.body ?? {});
+  const rows: any[] = [
     { locationId: input.siteId, name: input.siteId, type: "SITE", parentLocationId: null, siteId: input.siteId, buildingId: null, floorId: null, path: [input.siteId] },
     { locationId: input.buildingId, name: input.buildingId, type: "BUILDING", parentLocationId: input.siteId, siteId: input.siteId, buildingId: input.buildingId, floorId: null, path: [input.siteId, input.buildingId] },
-    { locationId: input.floorId, name: input.floorId, type: "FLOOR", parentLocationId: input.buildingId, siteId: input.siteId, buildingId: input.buildingId, floorId: input.floorId, path: [input.siteId, input.buildingId, input.floorId] },
-    ...input.rooms.map((room) => ({ locationId: room, name: room, type: room === "WATER_TANK" ? "UTILITY_AREA" : "ROOM", parentLocationId: input.floorId, siteId: input.siteId, buildingId: input.buildingId, floorId: input.floorId, path: [input.siteId, input.buildingId, input.floorId, room] })),
   ];
+  for (const floor of input.floors) {
+    rows.push({ locationId: floor.floorId, name: floor.floorId, type: "FLOOR", parentLocationId: input.buildingId, siteId: input.siteId, buildingId: input.buildingId, floorId: floor.floorId, path: [input.siteId, input.buildingId, floor.floorId] });
+    for (const room of floor.rooms) rows.push({ locationId: room, name: room, type: "ROOM", parentLocationId: floor.floorId, siteId: input.siteId, buildingId: input.buildingId, floorId: floor.floorId, path: [input.siteId, input.buildingId, floor.floorId, room] });
+  }
+  rows.push({ locationId: input.waterLocationId, name: input.waterLocationId, type: "UTILITY_AREA", parentLocationId: input.buildingId, siteId: input.siteId, buildingId: input.buildingId, floorId: null, path: [input.siteId, input.buildingId, input.waterLocationId] });
   for (const row of rows) await Location.updateOne({ locationId: row.locationId }, { $set: row }, { upsert: true });
-  res.json({ data: { createdOrUpdated: rows.length, locations: rows.map((r) => r.locationId) } });
+  res.json({ data: { createdOrUpdated: rows.length, locations: rows.map((r) => r.locationId), topology: { siteId: input.siteId, buildingId: input.buildingId, floors: input.floors.map(f => ({ floorId: f.floorId, rooms: f.rooms })), waterLocationId: input.waterLocationId } } });
 });
 
 demoRoutes.get("/overview", async (_req, res) => {
@@ -75,7 +88,21 @@ demoRoutes.post("/commission", async (req, res) => {
   device.configVersion = config.desiredConfigVersion;
   device.commissioningState = "CONFIGURING";
   await device.save();
-  res.status(202).json({ data: { deviceId: input.deviceId, configVersion: config.desiredConfigVersion, status: "CONFIGURING", configuration: config.desiredSettings, instruction: "Forward this configuration to the node over ESP-NOW; report the node's actual result to /commission-result." } });
+  const commandId = `CMD-${input.deviceId}-${config.desiredConfigVersion}`;
+  await publishExpoCommissioningCommand({
+    siteId: location.siteId,
+    masterId: input.masterId,
+    envelope: {
+      type: "node.configure", schemaVersion: 1, commandId,
+      deviceId: input.deviceId, configVersion: config.desiredConfigVersion,
+      configuration: {
+        profile: input.profile, siteId: location.siteId,
+        buildingId: location.buildingId, floorId: location.floorId ?? "WATER_ZONE",
+        locationId: location.locationId,
+      },
+    },
+  });
+  res.status(202).json({ data: { deviceId: input.deviceId, masterId: input.masterId, commandId, configVersion: config.desiredConfigVersion, status: "CONFIGURING", configuration: config.desiredSettings } });
 });
 
 demoRoutes.post("/commission-result", async (req, res) => {
