@@ -20,7 +20,7 @@ const envSchema = z.object({
   CORS_ORIGINS: z
     .string()
     .default("http://localhost:3000,http://localhost:8081"),
-  MQTT_URL: z.string().default("mqtts://127.0.0.1:8883"),
+  MQTT_URL: z.string().default("mqtt://127.0.0.1:1883"),
   MQTT_USERNAME: z.string().optional().default(""),
   MQTT_PASSWORD: z.string().optional().default(""),
   MQTT_TLS_CA_FILE: z.string().optional().default(""),
@@ -39,7 +39,7 @@ const envSchema = z.object({
 });
 
 const parsedEnv = envSchema.parse(process.env);
-if (parsedEnv.NODE_ENV === "production") {
+if (parsedEnv.NODE_ENV === "production" && !parsedEnv.EXPO_DEMO_MODE) {
   if (!parsedEnv.MQTT_URL.startsWith("mqtts://"))
     throw new Error("Production MQTT_URL must use mqtts:// TLS");
   if (!parsedEnv.MQTT_USERNAME || !parsedEnv.MQTT_PASSWORD)
@@ -48,6 +48,9 @@ if (parsedEnv.NODE_ENV === "production") {
     throw new Error(
       "Production MQTT_TLS_CA_FILE is required for broker certificate verification",
     );
+}
+if (parsedEnv.EXPO_DEMO_MODE && !parsedEnv.MQTT_URL.startsWith("mqtt://")) {
+  throw new Error("EXPO_DEMO_MODE requires a plaintext mqtt:// broker URL");
 }
 if (
   parsedEnv.DEVICE_OFFLINE_AFTER_SECONDS <= parsedEnv.DEVICE_STALE_AFTER_SECONDS

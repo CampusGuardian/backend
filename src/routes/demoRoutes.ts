@@ -6,14 +6,16 @@ import { Device } from "../models/Device";
 import { Location } from "../models/Location";
 import { DeviceConfiguration } from "../models/DeviceConfiguration";
 import { DemoTelemetry } from "../models/DemoTelemetry";
+import { authenticate } from "../middleware/authenticate";
 
 export const demoRoutes = Router();
 
-// Deliberately simple, unauthenticated endpoints for an isolated Expo network only.
+// Demo workflows are simplified, but the HTTP API still requires a valid user session.
 demoRoutes.use((_req, _res, next) => {
   if (!env.EXPO_DEMO_MODE) return next(new AppError(404, "NOT_FOUND", "Not found"));
   next();
 });
+demoRoutes.use(authenticate);
 
 const deviceIdSchema = z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/);
 const locationIdSchema = z.string().trim().min(2).max(64).regex(/^[A-Za-z0-9_-]+$/);

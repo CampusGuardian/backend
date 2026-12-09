@@ -74,17 +74,38 @@ const enrollmentProofEventSchema = z
   .strict();
 
 export function startMqtt() {
-  client = mqtt.connect(env.MQTT_URL, {
+  const usesTls = env.MQTT_URL.startsWith("mqtts://");
+  const demoAnonymous = env.EXPO_DEMO_MODE && !usesTls;
+  const mqttOptions = {
     clientId: env.MQTT_CLIENT_ID,
     protocolVersion: env.MQTT_PROTOCOL_VERSION,
-    username: env.MQTT_USERNAME || undefined,
-    password: env.MQTT_PASSWORD || undefined,
-    ...(env.MQTT_TLS_CA_FILE ? { ca: readFileSync(env.MQTT_TLS_CA_FILE) } : {}),
-    rejectUnauthorized: true,
+    // HiveMQ demo listener intentionally accepts anonymous clients. API routes
+    // remain protected by JWT authentication; MQTT is restricted to the demo LAN.
+    ...(demoAnonymous
+      ? {}
+      : {
+          username: env.MQTT_USERNAME || undefined,
+          password: env.MQTT_PASSWORD || undefined,
+        }),
+    ...(usesTls
+      ? {
+          ...(env.MQTT_TLS_CA_FILE
+            ? { ca: readFileSync(env.MQTT_TLS_CA_FILE) }
+            : {}),
+          rejectUnauthorized: true,
+        }
+      : {}),
     clean: true,
     reconnectPeriod: 2000,
     connectTimeout: 10000,
-  });
+  };
+  logger.info(
+    { url: env.MQTT_URL, mode: demoAnonymous ? "anonymous-demo" : usesTls ? "tls" : "plaintext" },
+    demoAnonymous
+      ? "Connecting to anonymous plaintext HiveMQ demo listener"
+      : "Connecting to MQTT broker",
+  );
+  client = mqtt.connect(env.MQTT_URL, mqttOptions);
 
   client.on("connect", () => {
     connected = false;
