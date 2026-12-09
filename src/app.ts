@@ -18,6 +18,7 @@ import { deviceProvisioningRoutes } from "./routes/deviceProvisioningRoutes";
 import { enrollmentRoutes } from "./routes/enrollmentRoutes";
 import { internalEnrollmentRoutes } from "./routes/internalEnrollmentRoutes";
 import { mqttSecurityRoutes } from "./routes/mqttSecurityRoutes";
+import { demoRoutes } from "./routes/demoRoutes";
 import type { Request } from "express";
 import { isMqttConnected } from "./services/mqttService";
 
@@ -107,6 +108,7 @@ app.use(
   }),
   internalEnrollmentRoutes,
 );
+app.use(`${env.API_PREFIX}/demo`, demoRoutes);
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
 app.use(`${env.API_PREFIX}`, configurationRoutes);

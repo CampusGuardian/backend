@@ -7,6 +7,7 @@ import { logger } from "./lib/logger";
 import { startMqtt, stopMqtt } from "./services/mqttService";
 import { refreshDeviceHealth } from "./services/deviceHealthService";
 import { Device } from "./models/Device";
+import { DemoTelemetry } from "./models/DemoTelemetry";
 import { Telemetry } from "./models/Telemetry";
 import { DeviceHealthEvent } from "./models/DeviceHealthEvent";
 import { DeviceConfiguration } from "./models/DeviceConfiguration";
@@ -29,6 +30,7 @@ async function main() {
   // Ensure unique identity/sequence indexes exist before accepting MQTT traffic.
   await Promise.all([
     Device.init(),
+    DemoTelemetry.init(),
     DeviceCredential.init(),
     DeviceClaim.init(),
     EnrollmentSession.init(),
