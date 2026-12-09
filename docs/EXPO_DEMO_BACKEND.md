@@ -1,12 +1,12 @@
 # Campus Guardian — Expo Demo Backend
 
-This is a deliberately simplified backend path for the isolated Expo demonstration network. `/api/v1/demo/*` is unauthenticated when `EXPO_DEMO_MODE=true`; do not expose it to a campus/public network.
+This is a deliberately simplified backend path for the isolated Expo demonstration network. `EXPO_DEMO_MODE=true` enables the demo workflows, but `/api/v1/demo/*` still requires the normal API JWT authentication. The HiveMQ broker is anonymous plaintext and must not be exposed to a campus/public network.
 
 ## Start
 1. Copy `.env.example` to `.env` and set a unique `JWT_ACCESS_SECRET` (the existing app still validates it at startup).
 2. Ensure MongoDB is running and set `MONGODB_URI`.
 3. Set `EXPO_DEMO_MODE=true`.
-4. Set `MQTT_URL=mqtt://192.168.137.1:1883` only if using the laptop hotspot broker. Configure Mosquitto to allow anonymous clients on that isolated interface. The REST demo endpoints do not require MQTT to be connected.
+4. Set `MQTT_URL=mqtt://192.168.137.1:1883` using the laptop hotspot gateway address shown by `ipconfig`. Start the included HiveMQ Docker service; it exposes anonymous plaintext MQTT on TCP 1883 and does not require certificates, usernames or passwords. Restrict inbound TCP 1883 to the isolated hotspot interface with Windows Firewall. The REST demo endpoints do not require MQTT to be connected, but every demo HTTP request must include a valid API access token.
 5. Run `pnpm install`, `pnpm typecheck`, `pnpm test`, then `pnpm dev`.
 
 ## Expo API
@@ -46,7 +46,8 @@ Only this successful node result changes the device to `ACTIVE`. Do not call thi
 
 ## Deliberate demo limitations
 - No device HMAC/encrypted credentials in the demo endpoints.
-- No operator authentication on demo endpoints.
+- All `/api/v1/demo/*` HTTP endpoints still require the normal API JWT login/session.
+- HiveMQ demo MQTT is anonymous plaintext; do not expose it to a campus/public network.
 - Configuration delivery is returned to the caller; this patch does not yet forward it to the Master over MQTT.
 - Telemetry is accepted as plain JSON over HTTP; it is not authenticated sensor telemetry.
 - Use only on an isolated hotspot with firewall rules. Existing production routes and security modules remain intact.
