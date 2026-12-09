@@ -25,10 +25,10 @@ const envSchema = z.object({
   MQTT_PASSWORD: z.string().optional().default(""),
   MQTT_TLS_CA_FILE: z.string().optional().default(""),
   MQTT_CLIENT_ID: z.string().default("cg-backend"),
-  MQTT_TOPIC_ROOT: z.string().default("cg/v1").regex(/^[A-Za-z0-9_-]+\/v[0-9]+$/),
-  EXPO_SITE_ID: z.string().default("EXPO_SITE").regex(/^[A-Za-z0-9_-]{1,64}$/),
-  EXPO_BUILDING_ID: z.string().default("BLOCK_A").regex(/^[A-Za-z0-9_-]{1,64}$/),
-  EXPO_MASTER_ID: z.string().default("CG-MASTER-00001").regex(/^[A-Za-z0-9_-]{1,64}$/),
+  MQTT_TOPIC_ROOT: z.string().regex(/^[A-Za-z0-9_-]+\/v[0-9]+$/).default("cg/v1"),
+  EXPO_SITE_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default("EXPO_SITE"),
+  EXPO_BUILDING_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default("BLOCK_A"),
+  EXPO_MASTER_ID: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default("CG-MASTER-00001"),
   MQTT_PROTOCOL_VERSION: z.coerce
     .number()
     .int()

@@ -7,7 +7,6 @@ import { Location } from "../models/Location";
 import { DeviceConfiguration } from "../models/DeviceConfiguration";
 import { DemoTelemetry } from "../models/DemoTelemetry";
 import { authenticate } from "../middleware/authenticate";
-import { env } from "../config/env";
 import { publishExpoCommissioningCommand } from "../services/mqttService";
 
 export const demoRoutes = Router();
@@ -77,6 +76,7 @@ demoRoutes.post("/commission", async (req, res) => {
   if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Discovered node not found");
   if (!location) throw new AppError(404, "LOCATION_NOT_FOUND", "Location not found; run Expo setup first");
   if ((input.profile === "ROOM" && location.type !== "ROOM") || (input.profile === "WATER" && location.type !== "UTILITY_AREA")) throw new AppError(422, "PROFILE_LOCATION_MISMATCH", "ROOM profile requires a ROOM location; WATER profile requires a UTILITY_AREA location");
+  if (!location.siteId || !location.buildingId) throw new AppError(422, "LOCATION_INCOMPLETE", "Location must belong to a configured site and building; run Expo setup again");
   if (device.masterId && device.masterId !== input.masterId) throw new AppError(409, "MASTER_MISMATCH", "Node belongs to a different Master");
   const config = await DeviceConfiguration.findOneAndUpdate({ deviceId: input.deviceId }, { $inc: { desiredConfigVersion: 1 }, $set: { desiredSettings: { profile: input.profile, locationId: input.locationId, masterId: input.masterId }, updatedAt: new Date(), updatedBy: "EXPO_DEMO" }, $setOnInsert: { appliedConfigVersion: 0, appliedSettings: {} } }, { new: true, upsert: true, setDefaultsOnInsert: true });
   device.masterId = input.masterId;

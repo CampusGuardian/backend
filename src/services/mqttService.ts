@@ -155,7 +155,7 @@ export function startMqtt() {
       }
       try {
         const raw = JSON.parse(payload.toString("utf8"));
-        const parsedTopic = parseDeviceTopic(topic);
+        const parsedTopic = parseDeviceTopic(topic, env.MQTT_TOPIC_ROOT);
         if (!parsedTopic) {
           logger.warn({ topic }, "Invalid device message topic rejected");
           return;
