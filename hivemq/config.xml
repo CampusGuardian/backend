@@ -9,7 +9,7 @@
       <tls>
         <keystore>
           <path>/opt/hivemq/conf/certs/server.p12</path>
-          <password>${HIVEMQ_TLS_KEYSTORE_PASSWORD}</password>
+          <password>b3UzQXZXQlp6Z0hOSGlDSE4yV1BVZllrRVJzQk1vc00=:100:Z1TOLimEyK2pCB7Jbb2hJ2+HcBYCCHDxIHcOPrjZi85Ox/rER6mjBBrPbWL+A1wPNDfDp/vHq1nsO3gzSN12Gw==</password>
         </keystore>
         <client-authentication-mode>NONE</client-authentication-mode>
         <protocols>
