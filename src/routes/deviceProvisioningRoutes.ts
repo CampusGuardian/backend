@@ -6,7 +6,10 @@ import {
   requireGlobalAdmin,
 } from "../middleware/authenticate";
 import { sensorCapabilitySchema } from "../contracts/telemetry";
-import { provisionDevice } from "../services/deviceProvisioningService";
+import {
+  provisionDevice,
+  provisionDeviceWithExistingId,
+} from "../services/deviceProvisioningService";
 import { env } from "../config/env";
 import { AppError } from "../lib/errors";
 import {
@@ -97,6 +100,50 @@ deviceProvisioningRoutes.post("/devices/provision", async (req, res) => {
     },
   });
 });
+
+const existingProvisionInput = z
+  .object({
+    deviceId: z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/),
+    hardwareModel: z.string().trim().max(100).optional(),
+    nodeType: z.enum(["ROOM", "WATER", "LAUNDRY"]),
+    firmwareVersion: z.string().max(40).nullable().optional(),
+    protocolVersion: z.string().max(20).nullable().optional(),
+    schemaVersion: z.number().int().min(1).default(1),
+    sensors: sensorListSchema.default([]),
+    capabilities: z.array(z.string().min(1).max(64)).max(32).default([]),
+  })
+  .strict();
+
+deviceProvisioningRoutes.post(
+  "/devices/provision-existing",
+  async (req, res) => {
+    requireHttpsInProduction(req);
+
+    const input = existingProvisionInput.parse(req.body);
+    const { deviceId, ...deviceInput } = input;
+
+    const result = await provisionDeviceWithExistingId(
+      {
+        ...deviceInput,
+        hardwareFamily: "ESP8266",
+        deviceRole: "SENSING_NODE",
+      },
+      deviceId,
+      req.auth!.userId,
+      req.header("x-request-id") ?? undefined,
+    );
+
+    noStore(res);
+
+    res.status(201).json({
+      data: {
+        deviceId: result.deviceId,
+        claimPayload: result.claimPayload,
+        provisioningBundle: result.provisioningBundle,
+      },
+    });
+  },
+);
 
 const lifecycleInput = z
   .object({ reason: z.string().trim().min(8).max(500) })

@@ -81,7 +81,7 @@ app.use(
 app.use(
   `${env.API_PREFIX}/admin`,
   rateLimit({
-    windowMs: 60 * 60 * 1000,
+    windowMs: 60 * 1000,
     limit: 5,
     standardHeaders: true,
     legacyHeaders: false,

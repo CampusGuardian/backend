@@ -138,3 +138,180 @@ export async function provisionDevice(
   deviceKey.fill(0);
   return { deviceId, claimPayload, provisioningBundle, claimExpiresAt };
 }
+
+
+export async function provisionDeviceWithExistingId(
+  input: ProvisionDeviceInput,
+  deviceId: string,
+  actorUserId: string,
+  requestId?: string,
+) {
+  if (input.hardwareFamily !== "ESP8266" ||
+      input.deviceRole !== "SENSING_NODE") {
+    throw new AppError(
+      422,
+      "INVALID_EXISTING_ID_DEVICE_TYPE",
+      "Existing pending IDs are accepted only for ESP8266 sensing nodes",
+    );
+  }
+
+  if (!/^CG-PEND-[A-Z0-9]{8,32}$/.test(deviceId)) {
+    throw new AppError(
+      422,
+      "INVALID_PENDING_DEVICE_ID",
+      "Device ID is not a valid firmware-generated pending ID",
+    );
+  }
+
+  // Reject any existing device or orphaned credential/claim.
+  const [existingDevice, existingCredential, existingClaim] =
+    await Promise.all([
+      Device.findOne({ deviceId }).lean(),
+      DeviceCredential.findOne({ deviceId }).lean(),
+      DeviceClaim.findOne({ deviceId }).lean(),
+    ]);
+
+  if (existingDevice || existingCredential || existingClaim) {
+    throw new AppError(
+      409,
+      "DEVICE_ID_ALREADY_EXISTS",
+      "This device identity is already registered or reserved",
+    );
+  }
+
+  const deviceKey = randomBytes(32);
+  const keyVersion = 1;
+
+  let encryptedDeviceKey: string;
+
+  try {
+    encryptedDeviceKey = encryptDeviceKey(
+      deviceKey,
+      deviceId,
+      keyVersion,
+    );
+  } catch (error) {
+    deviceKey.fill(0);
+    throw error;
+  }
+
+  const claimSecret = randomBytes(32).toString("base64url");
+  const claimSecretHash = createHash("sha256")
+    .update(claimSecret, "utf8")
+    .digest("hex");
+
+  const claimExpiresAt = new Date(
+    Date.now() + 24 * 60 * 60 * 1000,
+  );
+
+  let createdDevice = false;
+  let createdCredential = false;
+  let createdClaim = false;
+
+  try {
+    await Device.create({
+      deviceId,
+      hardwareFamily: input.hardwareFamily,
+      hardwareModel: input.hardwareModel ?? "NodeMCU-ESP8266",
+      deviceRole: "SENSING_NODE",
+      nodeType: input.nodeType,
+      firmwareVersion: input.firmwareVersion ?? null,
+      protocolVersion: input.protocolVersion ?? null,
+      schemaVersion: input.schemaVersion,
+      sensors: input.sensors,
+      capabilities: input.capabilities,
+      commissioningState: "UNCLAIMED",
+      status: "UNKNOWN",
+      masterId: null,
+      siteId: null,
+      buildingId: null,
+      floorId: null,
+      locationId: null,
+    });
+    createdDevice = true;
+
+    await DeviceCredential.create({
+      deviceId,
+      keyVersion,
+      encryptedDeviceKey,
+      algorithm: "HMAC-SHA-256",
+      status: "PENDING",
+    });
+    createdCredential = true;
+
+    await DeviceClaim.create({
+      deviceId,
+      claimSecretHash,
+      expiresAt: claimExpiresAt,
+      status: "AVAILABLE",
+    });
+    createdClaim = true;
+
+    await AuditEvent.create({
+      actorUserId,
+      action: "DEVICE_PROVISIONED",
+      resourceType: "DEVICE",
+      resourceId: deviceId,
+      before: null,
+      after: {
+        deviceId,
+        hardwareFamily: input.hardwareFamily,
+        hardwareModel: input.hardwareModel ?? "NodeMCU-ESP8266",
+        deviceRole: "SENSING_NODE",
+        nodeType: input.nodeType,
+        credentialKeyVersion: keyVersion,
+        credentialAlgorithm: "HMAC-SHA-256",
+        claimExpiresAt,
+        identitySource: "FIRMWARE_PENDING_ID",
+      },
+      reason: null,
+      requestId: requestId ?? null,
+    });
+  } catch (error) {
+    deviceKey.fill(0);
+
+    if (createdClaim) {
+      await DeviceClaim.deleteOne({ deviceId }).catch(() => undefined);
+    }
+    if (createdCredential) {
+      await DeviceCredential.deleteOne({ deviceId }).catch(() => undefined);
+    }
+    if (createdDevice) {
+      await Device.deleteOne({ deviceId }).catch(() => undefined);
+    }
+
+    if ((error as { code?: number }).code === 11000) {
+      throw new AppError(
+        409,
+        "DEVICE_ID_ALREADY_EXISTS",
+        "This device identity already exists",
+      );
+    }
+
+    throw error;
+  }
+
+  const provisioningBundle = {
+    format: "campus-guardian-device-provisioning/v1",
+    deviceId,
+    deviceKey: deviceKey.toString("base64url"),
+    keyVersion,
+    algorithm: "HMAC-SHA-256",
+  };
+
+  const claimPayload = {
+    format: "campus-guardian-device-claim/v1",
+    deviceId,
+    claimSecret,
+    expiresAt: claimExpiresAt.toISOString(),
+  };
+
+  deviceKey.fill(0);
+
+  return {
+    deviceId,
+    claimPayload,
+    provisioningBundle,
+    claimExpiresAt,
+  };
+}
