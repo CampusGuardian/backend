@@ -15,6 +15,7 @@ import {
   revokeDeviceCredential,
   rotateDeviceCredential,
 } from "../services/deviceCredentialLifecycleService";
+import { adoptDiscoveredDevice } from "../services/discoveredDeviceAdoptionService";
 
 export const deviceProvisioningRoutes = Router();
 deviceProvisioningRoutes.use(
@@ -190,6 +191,34 @@ deviceProvisioningRoutes.post(
       .parse(req.params.deviceId);
     const { reason } = lifecycleInput.parse(req.body);
     const result = await issueRecoveryProvisioning(
+      deviceId,
+      req.auth!.userId,
+      reason,
+      req.header("x-request-id") ?? undefined,
+    );
+    noStore(res);
+    res.status(201).json({ data: result });
+  },
+);
+
+const adoptionInput = z
+  .object({
+    reason: z.string().trim().min(8).max(500),
+  })
+  .strict();
+
+deviceProvisioningRoutes.post(
+  "/devices/:deviceId/adopt-discovered",
+  async (req, res) => {
+    requireHttpsInProduction(req);
+    const deviceId = z
+      .string()
+      .min(3)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/)
+      .parse(req.params.deviceId);
+    const { reason } = adoptionInput.parse(req.body);
+    const result = await adoptDiscoveredDevice(
       deviceId,
       req.auth!.userId,
       reason,

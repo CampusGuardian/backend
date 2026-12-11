@@ -131,7 +131,7 @@ registryRoutes.post("/devices", async (req, res) => {
 registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
   const deviceId = id.parse(req.params.deviceId);
   const action = z
-    .enum(["claim", "approve", "activate", "quarantine", "retire"])
+    .enum(["claim", "configure", "approve", "activate", "quarantine", "retire"])
     .parse(req.params.action);
   const body = z
     .object({
