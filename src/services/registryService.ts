@@ -150,6 +150,41 @@ export async function transitionDevice(
       "CLAIM_SECRET_REQUIRED",
       "Devices must enter commissioning through one-time claim validation and cryptographic enrollment",
     );
+  } else if (action === "configure") {
+    // A Master is provisioned with a pending credential, assigned to a utility
+    // location, then transferred to the hardware over the authenticated BLE flow.
+    if (device.deviceRole !== "MASTER" || state !== "UNCLAIMED")
+      throw new AppError(
+        409,
+        "INVALID_MASTER_CONFIGURATION",
+        "Only an UNCLAIMED Master can enter configuration",
+      );
+    const pendingCredential = await DeviceCredential.exists({
+      deviceId,
+      status: "PENDING",
+    });
+    if (!pendingCredential)
+      throw new AppError(
+        409,
+        "MASTER_CREDENTIAL_UNAVAILABLE",
+        "Master requires a pending device credential before configuration",
+      );
+    const location = await Location.findOne({
+      locationId: details.locationId,
+      status: "ACTIVE",
+    }).lean();
+    if (!location || location.type !== "UTILITY_AREA")
+      throw new AppError(
+        422,
+        "INVALID_MASTER_LOCATION",
+        "Master must be assigned to an active UTILITY_AREA location",
+      );
+    device.masterId = null;
+    device.siteId = location.siteId;
+    device.buildingId = location.buildingId;
+    device.floorId = location.floorId;
+    device.locationId = location.locationId;
+    device.commissioningState = "CONFIGURING";
   } else if (action === "approve") {
     if (state !== "PENDING_APPROVAL")
       throw new AppError(
