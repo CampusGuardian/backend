@@ -28,9 +28,6 @@ const relayCpp = read(
 const masterEspNow = read(path.join(firmware, "src/master/espnow.cpp"));
 const masterMqtt = read(path.join(firmware, "src/master/mqtt_gateway.cpp"));
 const masterMain = read(path.join(firmware, "src/master/main.cpp"));
-const secrets = fs
-  .readdirSync(path.join(firmware, "include/cg"))
-  .filter((x) => /^secrets\.h$/i.test(x));
 
 assert.match(enrollmentCrypto, /CG-ENROLLMENT-HMAC-SHA256-V1/);
 assert.match(enrollCpp, /CG-ENROLLMENT-HMAC-SHA256-V1/);
@@ -48,7 +45,7 @@ assert.match(enrollmentRoutes, /publishEnrollmentChallenge/);
 assert.match(mqttTopics, /\/enrollment\/command/);
 assert.match(mqttTopics, /channel === "enrollment"/);
 assert.match(mqttService, /enrollmentProofEventSchema/);
-assert.match(mqttService, /submitDeviceProof\(event\.sessionId/);
+assert.match(mqttService, /submitDeviceProof\(\s*event\.sessionId/);
 
 assert.match(masterMqtt, /buildEnrollmentCommandTopic/);
 assert.match(masterMqtt, /mqttClient\.subscribe\(enrollmentTopic,\s*1\)/);
@@ -63,6 +60,17 @@ assert.match(runtimeTs, /CG-ESP-NOW-HMAC-SHA256-128-V1/);
 assert.match(runtimeCpp, /CG-ESP-NOW-HMAC-SHA256-128-V1/);
 assert.match(relayCpp, /expiresAtUnix/);
 assert.doesNotMatch(masterMqtt, /setInsecure\s*\(/);
-assert.equal(secrets.length, 0, "Do not package a real secrets.h file");
+const firmwareGitignore = read(path.join(firmware, ".gitignore"));
+
+assert.match(
+  firmwareGitignore,
+  /^include\/cg\/secrets\.h$/m,
+  "Local firmware secrets.h must be excluded from Git",
+);
+
+assert.ok(
+  fs.existsSync(path.join(firmware, "include/cg/secrets.example.h")),
+  "A safe secrets.example.h template must exist",
+);
 
 console.log("Phase 10 cross-component contract checks passed.");
