@@ -233,23 +233,41 @@ export async function ingestAuthenticatedRuntimeFrame(
       },
     ],
   };
-  const updated = await Device.updateOne(updateFilter, {
-    $set: {
-      currentBootCounter: parsed.bootCounter,
-      currentBootId: parsed.bootId,
-      currentSequence: parsed.sequence,
-      currentUptimeMs: parsed.uptimeMs,
-      lastSeen: receivedAt,
-      status: "ONLINE",
-      lastHealthReason: "RECENT_AUTHENTICATED_RUNTIME_FRAME",
-      latestRuntimeFrame: {
-        packetType: parsed.packetType,
-        sequence: parsed.sequence,
-        bootCounter: parsed.bootCounter,
-        receivedAt,
-      },
+  const deviceUpdate: Record<string, unknown> = {
+    currentBootCounter: parsed.bootCounter,
+    currentBootId: parsed.bootId,
+    currentSequence: parsed.sequence,
+    currentUptimeMs: parsed.uptimeMs,
+    lastSeen: receivedAt,
+    status: "ONLINE",
+    lastHealthReason: "RECENT_AUTHENTICATED_RUNTIME_FRAME",
+    latestRuntimeFrame: {
+      packetType: parsed.packetType,
+      sequence: parsed.sequence,
+      bootCounter: parsed.bootCounter,
+      receivedAt,
     },
-  });
+  };
+
+  // Only telemetry packets update the latest sensor snapshot. Heartbeats prove
+  // liveness but must never overwrite the last actual sensor readings.
+  if (parsed.packetType === "telemetry") {
+    deviceUpdate.latestTelemetry = {
+      channel1: parsed.values[0],
+      channel2: parsed.values[1],
+      channel3: parsed.values[2],
+      values: parsed.values,
+      packetType: parsed.packetType,
+      sequence: parsed.sequence,
+      bootCounter: parsed.bootCounter,
+      bootId: parsed.bootId,
+      uptimeMs: parsed.uptimeMs,
+      receivedAt,
+      serverReceivedAt: receivedAt,
+    };
+  }
+
+  const updated = await Device.updateOne(updateFilter, { $set: deviceUpdate });
   if (!updated.modifiedCount) {
     await DeviceRuntimeFrame.deleteOne({
       deviceId: parsed.deviceId,
