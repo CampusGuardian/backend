@@ -10,7 +10,7 @@ export interface ProvisionDeviceInput {
   hardwareFamily: "ESP8266" | "ESP32" | "ESP32_C3";
   hardwareModel?: string;
   deviceRole: "MASTER" | "SENSING_NODE";
-  nodeType: "ROOM" | "WATER" | "LAUNDRY";
+  nodeType: "ROOM" | "WATER";
   firmwareVersion?: string | null;
   protocolVersion?: string | null;
   schemaVersion: number;
@@ -23,11 +23,11 @@ export async function provisionDevice(
   actorUserId: string,
   requestId?: string,
 ) {
-  if (input.deviceRole === "MASTER" && input.nodeType !== "ROOM" && input.nodeType !== "WATER") {
+  if (input.deviceRole === "MASTER" && input.nodeType !== "ROOM") {
     throw new AppError(
       422,
       "INVALID_MASTER_NODE_TYPE",
-      "Master devices must use nodeType GENERIC",
+      "Master devices use the internal ROOM registry type",
     );
   }
 

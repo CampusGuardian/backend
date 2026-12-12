@@ -62,7 +62,7 @@ const deviceInput = z
     hardwareFamily: z.enum(["ESP8266", "ESP32", "ESP32_C3"]),
     hardwareModel: z.string().trim().max(100).optional(),
     deviceRole: z.enum(["MASTER", "SENSING_NODE"]),
-    nodeType: z.enum(["ROOM", "WATER", "LAUNDRY"]),
+    nodeType: z.enum(["ROOM", "WATER"]),
     firmwareVersion: z.string().max(40).nullable().optional(),
     protocolVersion: z.string().max(20).nullable().optional(),
     schemaVersion: z.number().int().min(1).default(1),
@@ -110,16 +110,11 @@ registryRoutes.get("/devices", async (req, res) => {
 });
 registryRoutes.post("/devices", async (req, res) => {
   const input = deviceInput.parse(req.body);
-  if (
-    input.deviceRole === "MASTER" &&
-    input.nodeType !== "LAUNDRY" &&
-    input.nodeType !== "ROOM" &&
-    input.nodeType !== "WATER"
-  )
+  if (input.deviceRole === "MASTER" && input.nodeType !== "ROOM")
     throw new AppError(
       422,
       "INVALID_MASTER_NODE_TYPE",
-      "Master devices must use nodeType LAUNDARY, ROOM, WATER",
+      "Master devices must use the internal ROOM registry type",
     );
   const device = await createDevice(
     input,
@@ -137,6 +132,7 @@ registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
     .object({
       locationId: id.optional(),
       masterId: id.optional(),
+      nodeType: z.enum(["ROOM", "WATER"]).optional(),
       reason: z.string().trim().min(8).max(500).optional(),
     })
     .strict()

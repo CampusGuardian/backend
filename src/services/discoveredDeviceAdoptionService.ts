@@ -48,8 +48,8 @@ export async function adoptDiscoveredDevice(
       if (device.hardwareFamily !== "ESP8266" || device.deviceRole !== "SENSING_NODE") {
         throw new AppError(422, "DEVICE_NOT_ADOPTABLE", "Only discovered ESP8266 sensing nodes can be adopted");
       }
-      if (device.nodeType !== "ROOM") {
-        throw new AppError(422, "DEVICE_NODE_TYPE_MISMATCH", "This adoption operation is restricted to ROOM sensing nodes");
+      if (device.nodeType !== "ROOM" && device.nodeType !== "WATER") {
+        throw new AppError(422, "DEVICE_NODE_TYPE_MISMATCH", "Only ROOM or WATER sensing profiles can be adopted");
       }
       if (!device.masterId) {
         throw new AppError(409, "DEVICE_MASTER_NOT_ASSOCIATED", "Discovered node must be associated with a Master before adoption");
@@ -81,7 +81,7 @@ export async function adoptDiscoveredDevice(
       // Force a conditional write to the discovered row. This makes concurrent
       // adoption attempts contend on the same document inside the transaction.
       const guard = await Device.updateOne(
-        { _id: device._id, commissioningState: "UNCLAIMED", hardwareFamily: "ESP8266", deviceRole: "SENSING_NODE", nodeType: "ROOM", masterId: device.masterId },
+        { _id: device._id, commissioningState: "UNCLAIMED", hardwareFamily: "ESP8266", deviceRole: "SENSING_NODE", nodeType: device.nodeType, masterId: device.masterId },
         { $set: { updatedAt: new Date() } },
         { session },
       );

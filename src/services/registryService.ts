@@ -231,11 +231,19 @@ export async function transitionDevice(
       locationId: details.locationId,
       status: "ACTIVE",
     }).lean();
-    if (!location || !["ROOM", "UTILITY_AREA"].includes(location.type))
+    const requestedNodeType = details.nodeType ?? device.nodeType;
+    if (device.deviceRole === "SENSING_NODE" && requestedNodeType !== "ROOM" && requestedNodeType !== "WATER")
+      throw new AppError(422, "INVALID_NODE_PROFILE", "Sensing nodes support only ROOM or WATER profiles");
+    const expectedLocationType = device.deviceRole === "MASTER"
+      ? "UTILITY_AREA"
+      : requestedNodeType === "ROOM" ? "ROOM" : "UTILITY_AREA";
+    if (!location || location.type !== expectedLocationType)
       throw new AppError(
         422,
         "INVALID_DEVICE_LOCATION",
-        "Device must be assigned to an active ROOM or UTILITY_AREA",
+        device.deviceRole === "MASTER"
+          ? "Master devices require an active UTILITY_AREA location"
+          : "ROOM nodes require an active ROOM location; WATER nodes require an active UTILITY_AREA location",
       );
     let masterId: string | null = null;
     if (device.deviceRole === "SENSING_NODE") {
@@ -265,6 +273,7 @@ export async function transitionDevice(
       );
     }
     device.masterId = masterId;
+    if (device.deviceRole === "SENSING_NODE") device.nodeType = requestedNodeType;
     device.siteId = location.siteId;
     device.buildingId = location.buildingId;
     device.floorId = location.floorId;

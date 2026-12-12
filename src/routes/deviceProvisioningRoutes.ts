@@ -24,7 +24,7 @@ import { DeviceCredential } from "../models/DeviceCredential";
 import { DeviceClaim } from "../models/DeviceClaim";
 import { AuditEvent } from "../models/AuditEvent";
 import { encryptDeviceKey, decryptDeviceKey } from "../crypto/deviceKeyEncryption";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { Location } from "../models/Location";
 
 export const deviceProvisioningRoutes = Router();
@@ -67,7 +67,7 @@ const provisionInput = z
     hardwareFamily: z.enum(["ESP8266", "ESP32", "ESP32_C3"]),
     hardwareModel: z.string().trim().max(100).optional(),
     deviceRole: z.enum(["MASTER", "SENSING_NODE"]),
-    nodeType: z.enum(["ROOM", "WATER", "LAUNDRY"]),
+    nodeType: z.enum(["ROOM", "WATER"]),
     firmwareVersion: z.string().max(40).nullable().optional(),
     protocolVersion: z.string().max(20).nullable().optional(),
     schemaVersion: z.number().int().min(1).default(1),
@@ -112,7 +112,7 @@ const existingProvisionInput = z
   .object({
     deviceId: z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/),
     hardwareModel: z.string().trim().max(100).optional(),
-    nodeType: z.enum(["ROOM", "WATER", "LAUNDRY"]),
+    nodeType: z.enum(["ROOM", "WATER"]),
     firmwareVersion: z.string().max(40).nullable().optional(),
     protocolVersion: z.string().max(20).nullable().optional(),
     schemaVersion: z.number().int().min(1).default(1),
@@ -313,6 +313,140 @@ deviceProvisioningRoutes.post("/masters/provision-existing", async (req, res) =>
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.status(201).json({ data: { deviceId: input.deviceId, commissioningState: device.commissioningState, provisioningBundle: { format: "campus-guardian-device-provisioning/v1", deviceId: input.deviceId, deviceKey: key.toString("base64url"), keyVersion: pending?.keyVersion ?? 1, algorithm: "HMAC-SHA-256" } } });
   key.fill(0);
+});
+
+
+// Expo prototype recovery: restore the original ESP8266 key after its registry
+// records were manually deleted. The key is encrypted at rest and never returned.
+deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (req, res) => {
+  requireHttpsInProduction(req);
+  const deviceId = z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/).parse(req.params.deviceId);
+  const input = z.object({
+    deviceKey: z.string().trim().min(43).max(64),
+    keyVersion: z.number().int().min(1).max(255).default(1),
+    nodeType: z.enum(["ROOM", "WATER"]),
+  }).strict().parse(req.body);
+
+  const rawKey = /^[0-9a-fA-F]{64}$/.test(input.deviceKey)
+    ? Buffer.from(input.deviceKey, "hex")
+    : /^[A-Za-z0-9_-]{43}$/.test(input.deviceKey)
+      ? Buffer.from(input.deviceKey, "base64url")
+      : Buffer.alloc(0);
+  if (rawKey.length !== 32) {
+    rawKey.fill(0);
+    throw new AppError(422, "INVALID_DEVICE_KEY", "Original device key must decode to exactly 32 bytes");
+  }
+
+  try {
+    let device = await Device.findOne({ deviceId });
+    if (device && (device.deviceRole !== "SENSING_NODE" || device.hardwareFamily !== "ESP8266"))
+      throw new AppError(409, "DEVICE_ID_CONFLICT", "This ID belongs to a different hardware role or family");
+    if (device && !["UNCLAIMED", "RETIRED"].includes(device.commissioningState))
+      throw new AppError(409, "DEVICE_STATE_CONFLICT", `Cannot recover original key while device is ${device.commissioningState}`);
+
+    if (!device) {
+      device = await Device.create({
+        deviceId,
+        hardwareFamily: "ESP8266",
+        hardwareModel: "NodeMCU-ESP8266",
+        deviceRole: "SENSING_NODE",
+        nodeType: input.nodeType,
+        schemaVersion: 1,
+        capabilityVersion: 1,
+        sensors: [],
+        capabilities: [],
+        commissioningState: "UNCLAIMED",
+        status: "UNKNOWN",
+        masterId: null,
+        siteId: null,
+        buildingId: null,
+        floorId: null,
+        locationId: null,
+      });
+    } else {
+      device.nodeType = input.nodeType;
+      device.commissioningState = "UNCLAIMED";
+      device.status = "UNKNOWN";
+      device.masterId = null;
+      device.siteId = null;
+      device.buildingId = null;
+      device.floorId = null;
+      device.locationId = null;
+      device.lastSeen = null;
+      device.latestRuntimeFrame = null;
+      device.latestTelemetry = null;
+      device.latestHealth = null;
+      await device.save();
+    }
+
+    let credential = await DeviceCredential.findOne({
+      deviceId,
+      keyVersion: input.keyVersion,
+    }).select("+encryptedDeviceKey");
+    if (credential) {
+      const storedKey = decryptDeviceKey(
+        credential.encryptedDeviceKey,
+        deviceId,
+        credential.keyVersion,
+      );
+      const matches = storedKey.length === rawKey.length && timingSafeEqual(storedKey, rawKey);
+      storedKey.fill(0);
+      if (!matches)
+        throw new AppError(409, "DEVICE_KEY_MISMATCH", "Supplied key does not match the stored credential for this key version");
+      credential.status = "PENDING";
+      credential.revokedAt = null;
+      credential.acceptUntil = null;
+      credential.rotationExpiresAt = null;
+      await credential.save();
+    } else {
+      const encryptedDeviceKey = encryptDeviceKey(rawKey, deviceId, input.keyVersion);
+      credential = await DeviceCredential.create({
+        deviceId,
+        keyVersion: input.keyVersion,
+        encryptedDeviceKey,
+        algorithm: "HMAC-SHA-256",
+        status: "PENDING",
+      });
+    }
+
+    const claimSecret = randomBytes(32).toString("base64url");
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    await DeviceClaim.updateMany(
+      { deviceId, status: "AVAILABLE" },
+      { $set: { status: "REVOKED", consumedAt: now } },
+    );
+    await DeviceClaim.create({
+      deviceId,
+      claimSecretHash: createHash("sha256").update(claimSecret, "utf8").digest("hex"),
+      expiresAt,
+      consumedAt: null,
+      status: "AVAILABLE",
+    });
+    await AuditEvent.create({
+      actorUserId: req.auth!.userId,
+      action: "DEVICE_ORIGINAL_KEY_RECOVERED",
+      resourceType: "DEVICE",
+      resourceId: deviceId,
+      before: null,
+      after: { commissioningState: "UNCLAIMED", keyVersion: input.keyVersion, credentialStatus: "PENDING" },
+      reason: "Expo prototype recovery using original physical device key",
+      requestId: req.header("x-request-id") ?? null,
+    });
+
+    noStore(res);
+    res.status(201).json({
+      data: {
+        deviceId,
+        commissioningState: "UNCLAIMED",
+        keyVersion: input.keyVersion,
+        claimSecret,
+        claimExpiresAt: expiresAt.toISOString(),
+      },
+    });
+  } finally {
+    rawKey.fill(0);
+  }
 });
 
 // Reissue a one-time claim for an already-provisioned node without changing its

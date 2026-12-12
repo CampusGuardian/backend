@@ -20,7 +20,7 @@ demoRoutes.use(authenticate);
 
 const deviceIdSchema = z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/);
 const locationIdSchema = z.string().trim().min(2).max(64).regex(/^[A-Za-z0-9_-]+$/);
-const profileSchema = z.enum(["ROOM", "WATER", "LAUNDRY"]);
+const profileSchema = z.enum(["ROOM", "WATER"]);
 
 // Seed a small location tree without requiring the production admin workflow.
 demoRoutes.post("/setup", async (req, res) => {

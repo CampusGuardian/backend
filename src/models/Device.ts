@@ -16,7 +16,7 @@ const deviceSchema = new Schema(
     },
     nodeType: {
       type: String,
-      enum: ["ROOM", "WATER", "LAUNDRY"],
+      enum: ["ROOM", "WATER"],
       required: true,
     },
     masterId: { type: String, default: null, index: true },
