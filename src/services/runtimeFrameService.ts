@@ -1,8 +1,6 @@
 import { Device } from "../models/Device";
 import { DeviceCredential } from "../models/DeviceCredential";
 import { DeviceRuntimeFrame } from "../models/DeviceRuntimeFrame";
-import { Telemetry } from "../models/Telemetry";
-import { publishRealtimeEvent } from "../realtime/events";
 import { decryptDeviceKey } from "../crypto/deviceKeyEncryption";
 import {
   decodeRuntimeFrameBase64Url,
@@ -218,55 +216,23 @@ export async function ingestAuthenticatedRuntimeFrame(
       },
     ],
   };
-  const latestRuntimeFrame = {
-    packetType: parsed.packetType,
-    sequence: parsed.sequence,
-    bootCounter: parsed.bootCounter,
-    receivedAt,
-  };
-  const updateSet: Record<string, unknown> = {
-    currentBootCounter: parsed.bootCounter,
-    currentBootId: parsed.bootId,
-    currentSequence: parsed.sequence,
-    currentUptimeMs: parsed.uptimeMs,
-    lastSeen: receivedAt,
-    status: "ONLINE",
-    lastHealthReason: "RECENT_AUTHENTICATED_RUNTIME_FRAME",
-    latestRuntimeFrame,
-  };
-  // Runtime v1 uses three profile-defined float slots. Only telemetry packets
-  // update readings; heartbeat packets update liveness without overwriting data.
-  let readings: Record<string, number | boolean | null> | null = null;
-  if (parsed.packetType === "telemetry") {
-    if (device.nodeType === "ROOM") {
-      const [temperatureC, humidityPct, mq135RawAdc] = parsed.values;
-      readings = {
-        temperatureC: temperatureC >= -0.5 ? temperatureC : null,
-        humidityPct: humidityPct >= 0 ? humidityPct : null,
-        mq135RawAdc: mq135RawAdc >= 0 ? Math.round(mq135RawAdc) : null,
-      };
-    } else if (device.nodeType === "WATER") {
-      const [flowLitresPerMinute, totalLitres, packedStatus] = parsed.values;
-      const packed = Math.max(0, Math.round(packedStatus));
-      readings = {
-        flowLitresPerMinute: flowLitresPerMinute >= 0 ? flowLitresPerMinute : null,
-        totalLitres: totalLitres >= 0 ? totalLitres : null,
-        totalPulses: Math.floor(packed / 4),
-        floatActive: ((packed % 4) & 2) !== 0,
-        lm393Active: ((packed % 4) & 1) !== 0,
-      };
-    }
-    if (readings) {
-      updateSet.latestTelemetry = {
-        ...readings,
+  const updated = await Device.updateOne(updateFilter, {
+    $set: {
+      currentBootCounter: parsed.bootCounter,
+      currentBootId: parsed.bootId,
+      currentSequence: parsed.sequence,
+      currentUptimeMs: parsed.uptimeMs,
+      lastSeen: receivedAt,
+      status: "ONLINE",
+      lastHealthReason: "RECENT_AUTHENTICATED_RUNTIME_FRAME",
+      latestRuntimeFrame: {
+        packetType: parsed.packetType,
         sequence: parsed.sequence,
-        bootId: parsed.bootId,
         bootCounter: parsed.bootCounter,
-        serverReceivedAt: receivedAt,
-      };
-    }
-  }
-  const updated = await Device.updateOne(updateFilter, { $set: updateSet });
+        receivedAt,
+      },
+    },
+  });
   if (!updated.modifiedCount) {
     await DeviceRuntimeFrame.deleteOne({
       deviceId: parsed.deviceId,
@@ -285,49 +251,9 @@ export async function ingestAuthenticatedRuntimeFrame(
       reason: "RUNTIME_REPLAY_OR_CONCURRENT_ORDERING_CONFLICT",
     };
   }
-  if (readings) {
-    const messageId = `${parsed.deviceId}-${parsed.bootCounter}-${parsed.sequence}`;
-    try {
-      await Telemetry.create({
-        schemaVersion: 1,
-        messageType: "telemetry",
-        messageId,
-        deviceId: parsed.deviceId,
-        masterId: topic.masterId,
-        nodeType: device.nodeType,
-        siteId: device.siteId,
-        buildingId: device.buildingId || "UNASSIGNED",
-        floorId: device.floorId || topic.floorId,
-        locationId: device.locationId || "UNASSIGNED",
-        firmwareVersion: device.firmwareVersion || "unknown",
-        protocolVersion: "CG-ESP-NOW-HMAC-SHA256-128-V1",
-        configVersion: device.configVersion || 0,
-        sequence: parsed.sequence,
-        bootId: parsed.bootId,
-        uptimeMs: parsed.uptimeMs,
-        eventTime: null,
-        masterReceivedAt: null,
-        serverReceivedAt: receivedAt,
-        readings,
-        sensorStates: {},
-        ordering: "CURRENT",
-      });
-    } catch (error: any) {
-      if (error?.code !== 11000) throw error;
-    }
-    publishRealtimeEvent("telemetry.updated", {
-      deviceId: parsed.deviceId,
-      nodeType: device.nodeType,
-      locationId: device.locationId,
-      readings,
-      sequence: parsed.sequence,
-      serverReceivedAt: receivedAt.toISOString(),
-    }, { deviceId: parsed.deviceId, locationId: device.locationId });
-  }
   return {
     accepted: true as const,
     packetType: parsed.packetType,
-    telemetryUpdated: Boolean(readings),
     bootCounter: parsed.bootCounter,
     sequence: parsed.sequence,
     serverReceivedAt: receivedAt.toISOString(),

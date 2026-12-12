@@ -85,25 +85,6 @@ registryRoutes.post("/locations", async (req, res) => {
   );
   res.status(201).json({ data: location });
 });
-registryRoutes.patch("/locations/:locationId", async (req, res) => {
-  const locationId = id.parse(req.params.locationId);
-  const body = z.object({ name: z.string().trim().min(2).max(120) }).strict().parse(req.body);
-  const location = await Location.findOne({ locationId, status: "ACTIVE" });
-  if (!location) throw new AppError(404, "LOCATION_NOT_FOUND", "Location not found");
-  const before = location.toObject();
-  location.name = body.name;
-  await location.save();
-  await AuditEvent.create({
-    actorUserId: req.auth!.userId,
-    action: "LOCATION_RENAMED",
-    resourceType: "LOCATION",
-    resourceId: locationId,
-    before,
-    after: location.toObject(),
-    requestId: req.header("x-request-id") ?? null,
-  });
-  res.json({ data: location });
-});
 registryRoutes.get("/devices", async (req, res) => {
   const filter: Record<string, unknown> = {};
   if (req.query.state)
@@ -142,57 +123,6 @@ registryRoutes.post("/devices", async (req, res) => {
   );
   res.status(201).json({ data: device });
 });
-registryRoutes.patch("/devices/:deviceId", async (req, res) => {
-  const deviceId = id.parse(req.params.deviceId);
-  const body = z.object({
-    nodeType: z.enum(["ROOM", "WATER"]).optional(),
-    locationId: id.optional(),
-    sensors: sensorListSchema.optional(),
-    capabilities: z.array(z.string().min(1).max(64)).max(32).optional(),
-  }).strict().refine(value => Object.keys(value).length > 0, "At least one editable field is required").parse(req.body);
-  const device = await Device.findOne({ deviceId });
-  if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Device not found");
-  if (device.deviceRole !== "SENSING_NODE") throw new AppError(422, "MASTER_EDIT_NOT_SUPPORTED", "Use the Master commissioning workflow to edit Master devices");
-  if (["RETIRED", "QUARANTINED"].includes(device.commissioningState)) throw new AppError(409, "DEVICE_NOT_EDITABLE", "Retired or quarantined devices cannot be edited");
-  const before = device.toObject();
-  const profileChanged = Boolean(body.nodeType && body.nodeType !== device.nodeType);
-  const nextType = body.nodeType ?? device.nodeType;
-  const nextLocationId = body.locationId ?? device.locationId;
-  if (body.nodeType || body.locationId) {
-    const location = await Location.findOne({ locationId: nextLocationId, status: "ACTIVE" }).lean();
-    const expectedType = nextType === "ROOM" ? "ROOM" : "UTILITY_AREA";
-    if (!location || location.type !== expectedType) throw new AppError(422, "INVALID_DEVICE_LOCATION", `${nextType} nodes require an active ${expectedType} location`);
-    const master = device.masterId ? await Device.findOne({ deviceId: device.masterId, deviceRole: "MASTER", commissioningState: "ACTIVE" }).lean() : null;
-    if (!master) throw new AppError(409, "MASTER_NOT_ACTIVE", "The assigned Master must be ACTIVE before changing node assignment");
-    if (master.siteId && location.siteId && master.siteId !== location.siteId) throw new AppError(422, "MASTER_SITE_MISMATCH", "Node and Master must belong to the same site");
-    device.siteId = location.siteId;
-    device.buildingId = location.buildingId;
-    device.floorId = location.floorId;
-    device.locationId = location.locationId;
-  }
-  if (body.nodeType && body.nodeType !== device.nodeType) {
-    device.nodeType = body.nodeType;
-    // A profile change is metadata-only until the firmware config transport exists.
-    // Never leave the node ACTIVE while its physical profile may disagree.
-    device.commissioningState = "CONFIGURING";
-    device.status = "UNKNOWN";
-    device.lastHealthReason = "PROFILE_CHANGE_REQUIRES_HARDWARE_CONFIGURATION";
-  }
-  if (body.sensors) device.sensors = body.sensors as any;
-  if (body.capabilities) device.capabilities = body.capabilities as any;
-  await device.save();
-  await AuditEvent.create({
-    actorUserId: req.auth!.userId,
-    action: "DEVICE_METADATA_UPDATED",
-    resourceType: "DEVICE",
-    resourceId: deviceId,
-    before,
-    after: device.toObject(),
-    requestId: req.header("x-request-id") ?? null,
-  });
-  res.json({ data: device, requiresReconfiguration: profileChanged });
-});
-
 registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
   const deviceId = id.parse(req.params.deviceId);
   const action = z
