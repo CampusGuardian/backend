@@ -10,9 +10,8 @@ const MAC_RE = /^MAC:([0-9A-F]{2}:){5}[0-9A-F]{2}$/i;
 const CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Attach first-generation credentials to an already-discovered sensing node.
- * Supports ESP8266, ESP32 and ESP32_C3 sensing hardware while preserving the
- * discovered deviceId, exact MAC, Master association and runtime status.
+ * Attach first-generation credentials to an already-discovered ESP8266 node.
+ * Keeps the discovered deviceId, MAC, master association and runtime status.
  * The operation is transactional: credential, claim and audit record either
  * commit together or not at all. It does not claim or activate the device.
  */
@@ -46,9 +45,8 @@ export async function adoptDiscoveredDevice(
     await session.withTransaction(async () => {
       const device = await Device.findOne({ deviceId }).session(session);
       if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Discovered device was not found");
-      const supportedHardware = ["ESP8266", "ESP32", "ESP32_C3"];
-      if (!supportedHardware.includes(device.hardwareFamily) || device.deviceRole !== "SENSING_NODE") {
-        throw new AppError(422, "DEVICE_NOT_ADOPTABLE", "Only discovered ESP8266, ESP32 or ESP32-C3 sensing nodes can be adopted");
+      if (device.hardwareFamily !== "ESP8266" || device.deviceRole !== "SENSING_NODE") {
+        throw new AppError(422, "DEVICE_NOT_ADOPTABLE", "Only discovered ESP8266 sensing nodes can be adopted");
       }
       if (device.nodeType !== "ROOM" && device.nodeType !== "WATER") {
         throw new AppError(422, "DEVICE_NODE_TYPE_MISMATCH", "Only ROOM or WATER sensing profiles can be adopted");
@@ -83,15 +81,7 @@ export async function adoptDiscoveredDevice(
       // Force a conditional write to the discovered row. This makes concurrent
       // adoption attempts contend on the same document inside the transaction.
       const guard = await Device.updateOne(
-        {
-          _id: device._id,
-          commissioningState: "UNCLAIMED",
-          hardwareFamily: { $in: ["ESP8266", "ESP32", "ESP32_C3"] },
-          deviceRole: "SENSING_NODE",
-          nodeType: device.nodeType,
-          masterId: device.masterId,
-          capabilities: `MAC:${mac}`,
-        },
+        { _id: device._id, commissioningState: "UNCLAIMED", hardwareFamily: "ESP8266", deviceRole: "SENSING_NODE", nodeType: device.nodeType, masterId: device.masterId },
         { $set: { updatedAt: new Date() } },
         { session },
       );

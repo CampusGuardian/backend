@@ -3,6 +3,8 @@ import { z } from "zod";
 
 const envSchema = z.object({
   EXPO_DEMO_MODE: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  PROTOTYPE_LOCATION_INDEPENDENT_RUNTIME: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+  PROTOTYPE_ACCEPT_CONFIGURING_RUNTIME: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   NODE_ENV: z
     .enum(["development", "test", "production"])
     .default("development"),
@@ -43,6 +45,15 @@ const envSchema = z.object({
 });
 
 const parsedEnv = envSchema.parse(process.env);
+if (
+  (parsedEnv.PROTOTYPE_LOCATION_INDEPENDENT_RUNTIME ||
+    parsedEnv.PROTOTYPE_ACCEPT_CONFIGURING_RUNTIME) &&
+  (parsedEnv.NODE_ENV === "production" || !parsedEnv.EXPO_DEMO_MODE)
+) {
+  throw new Error(
+    "Campus Guardian prototype runtime flags require NODE_ENV=development or test and EXPO_DEMO_MODE=true",
+  );
+}
 if (parsedEnv.NODE_ENV === "production" && !parsedEnv.EXPO_DEMO_MODE) {
   if (!parsedEnv.MQTT_URL.startsWith("mqtts://"))
     throw new Error("Production MQTT_URL must use mqtts:// TLS");

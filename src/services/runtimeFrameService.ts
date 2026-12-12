@@ -7,6 +7,7 @@ import {
   verifyRuntimeFrameHmac,
 } from "../crypto/runtimeFrame";
 import { logger } from "../lib/logger";
+import { env } from "../config/env";
 import { isRuntimeCredentialWithinWindow } from "./credentialPolicy";
 
 export type RuntimeFrameEvent = {
@@ -46,8 +47,6 @@ export async function ingestAuthenticatedRuntimeFrame(
       deviceId: topic.masterId,
       deviceRole: "MASTER",
       commissioningState: "ACTIVE",
-      siteId: topic.siteId,
-      floorId: topic.floorId,
     })
       .select("deviceId")
       .lean(),
@@ -76,20 +75,38 @@ export async function ingestAuthenticatedRuntimeFrame(
       ],
     }).select("+encryptedDeviceKey"),
   ]);
+  const configuringPrototypeAllowed =
+    env.PROTOTYPE_ACCEPT_CONFIGURING_RUNTIME &&
+    device?.commissioningState === "CONFIGURING";
+
   if (
     !device ||
     device.deviceRole !== "SENSING_NODE" ||
-    device.commissioningState !== "ACTIVE"
+    (device.commissioningState !== "ACTIVE" && !configuringPrototypeAllowed)
   )
     return { accepted: false as const, reason: "DEVICE_NOT_ACTIVE" };
   if (
     !master ||
     !masterCredential ||
     device.masterId !== topic.masterId ||
-    device.siteId !== topic.siteId ||
-    device.floorId !== topic.floorId
-  )
+    (!env.PROTOTYPE_LOCATION_INDEPENDENT_RUNTIME &&
+      (device.siteId !== topic.siteId || device.floorId !== topic.floorId))
+  ) {
+    logger.warn(
+      {
+        deviceId: parsed.deviceId,
+        topicMasterId: topic.masterId,
+        deviceMasterId: device?.masterId ?? null,
+        topicSiteId: topic.siteId,
+        deviceSiteId: device?.siteId ?? null,
+        topicFloorId: topic.floorId,
+        deviceFloorId: device?.floorId ?? null,
+        locationIndependentRuntime: env.PROTOTYPE_LOCATION_INDEPENDENT_RUNTIME,
+      },
+      "Runtime frame rejected by master/location binding policy",
+    );
     return { accepted: false as const, reason: "MASTER_OR_LOCATION_MISMATCH" };
+  }
   if (
     !credential ||
     credential.algorithm !== "HMAC-SHA-256" ||
@@ -199,7 +216,7 @@ export async function ingestAuthenticatedRuntimeFrame(
 
   const updateFilter: Record<string, unknown> = {
     deviceId: parsed.deviceId,
-    commissioningState: "ACTIVE",
+    commissioningState: configuringPrototypeAllowed ? "CONFIGURING" : "ACTIVE",
     $or: [
       { currentBootCounter: { $lt: parsed.bootCounter } },
       { currentBootCounter: { $exists: false } },
@@ -253,6 +270,7 @@ export async function ingestAuthenticatedRuntimeFrame(
   }
   return {
     accepted: true as const,
+    reason: configuringPrototypeAllowed ? "CONFIGURING_PROTOTYPE_MODE" : "ACTIVE_DEVICE",
     packetType: parsed.packetType,
     bootCounter: parsed.bootCounter,
     sequence: parsed.sequence,
