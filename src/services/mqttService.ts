@@ -292,50 +292,6 @@ export function startMqtt() {
           return;
         }
         if (parsedTopic.kind === "ack") {
-          if (raw?.type === "node.configure.result") {
-            const ack = z
-              .object({
-                type: z.literal("node.configure.result"),
-                commandId: z.string().min(1),
-                deviceId: z.string(),
-                configVersion: z.number().int().min(1),
-                success: z.boolean(),
-                message: z.string().max(240).optional(),
-              })
-              .strict()
-              .parse(raw);
-            const device = await Device.findOne({
-              deviceId: ack.deviceId,
-              masterId: parsedTopic.masterId,
-              configVersion: ack.configVersion,
-            });
-            const config = await DeviceConfiguration.findOne({
-              deviceId: ack.deviceId,
-              desiredConfigVersion: ack.configVersion,
-            });
-            if (!device || !config)
-              throw new Error(
-                "No matching pending configuration for acknowledgement",
-              );
-            if (ack.success) {
-              config.appliedConfigVersion = ack.configVersion;
-              config.appliedSettings = config.desiredSettings;
-              device.commissioningState = "ACTIVE";
-              device.status = "ONLINE";
-            } else {
-              device.commissioningState = "UNCLAIMED";
-            }
-            await Promise.all([config.save(), device.save()]);
-            logger.info(
-              {
-                deviceId: ack.deviceId,
-                success: ack.success,
-                configVersion: ack.configVersion,
-              },
-              "Expo commissioning result processed",
-            );
-            return;
-          }
           const ack = acknowledgementSchema.parse(raw);
           const result = await processAcknowledgement(ack, {
             masterId: parsedTopic.masterId,

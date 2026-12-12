@@ -5,6 +5,8 @@ import { AppError } from "../lib/errors";
 import { DeviceCredential } from "../models/DeviceCredential";
 import { EnrollmentSession } from "../models/EnrollmentSession";
 import { EnrollmentRecord } from "../models/EnrollmentRecord";
+import { DeviceConfiguration } from "../models/DeviceConfiguration";
+import { CommandJob } from "../models/CommandJob";
 import { publishMasterQuarantineSnapshot } from "./mqttService";
 
 export async function audit(
@@ -295,6 +297,27 @@ export async function transitionDevice(
         "DEVICE_ASSIGNMENT_INCOMPLETE",
         "Device requires an approved location and Master assignment before activation",
       );
+    if (device.deviceRole === "SENSING_NODE") {
+      // Prevent the manual activate action from bypassing the hardware
+      // configuration acknowledgement required by the commissioning flow.
+      const [configuration, completedJob] = await Promise.all([
+        DeviceConfiguration.findOne({
+          deviceId,
+          desiredConfigVersion: { $gt: 0 },
+          $expr: { $eq: ["$appliedConfigVersion", "$desiredConfigVersion"] },
+        }).lean(),
+        CommandJob.findOne({
+          targetDeviceId: deviceId,
+          status: "COMPLETED",
+        }).sort({ createdAt: -1 }).lean(),
+      ]);
+      if (!configuration || !completedJob || completedJob.configVersion !== configuration.desiredConfigVersion)
+        throw new AppError(
+          409,
+          "DEVICE_CONFIGURATION_NOT_VERIFIED",
+          "A sensing node can only be activated after its configuration is applied and a successful COMPLETED acknowledgement is recorded",
+        );
+    }
     device.commissioningState = "ACTIVE";
     if (device.deviceRole === "MASTER") {
       const activated = await DeviceCredential.updateOne(

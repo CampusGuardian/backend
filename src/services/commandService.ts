@@ -69,16 +69,19 @@ export async function createConfigurationJob(input: {
   actorUserId: string;
   requestId?: string;
 }) {
+  // Initial commissioning happens while the registry record is CONFIGURING.
+  // Requiring ACTIVE here creates a deadlock: CONFIGURING nodes cannot receive
+  // their first config command, while activation is supposed to follow its ACK.
   const device = await Device.findOne({
     deviceId: input.deviceId,
-    commissioningState: "ACTIVE",
+    commissioningState: { $in: ["CONFIGURING", "ACTIVE"] },
     deviceRole: "SENSING_NODE",
   }).lean();
   if (!device)
     throw new AppError(
       404,
-      "ACTIVE_DEVICE_NOT_FOUND",
-      "An ACTIVE sensing node was not found",
+      "CONFIGURABLE_DEVICE_NOT_FOUND",
+      "A CONFIGURING or ACTIVE sensing node was not found",
     );
   if (!device.masterId || !device.siteId || !device.floorId)
     throw new AppError(
@@ -332,17 +335,28 @@ export async function processAcknowledgement(
     masterId: ack.masterId,
     siteId: topic.siteId,
     floorId: topic.floorId,
-    commissioningState: "ACTIVE",
+    commissioningState: { $in: ["CONFIGURING", "ACTIVE"] },
   }).lean();
   if (!device)
-    return { accepted: false, reason: "DEVICE_NOT_ACTIVE_OR_ROUTING_MISMATCH" };
+    return { accepted: false, reason: "DEVICE_NOT_CONFIGURABLE_OR_ROUTING_MISMATCH" };
 
   if (
-    ack.stage === "APPLIED" &&
+    ["APPLIED", "COMPLETED"].includes(ack.stage) &&
     ack.outcome === "SUCCESS" &&
     ack.configVersion !== job.configVersion
   ) {
     return { accepted: false, reason: "CONFIG_VERSION_MISMATCH" };
+  }
+  // A COMPLETED success ACK is the activation gate for an onboarding node.
+  // Do not allow a premature/out-of-order completion to promote the device.
+  if (ack.stage === "COMPLETED" && ack.outcome === "SUCCESS") {
+    const applied = await DeviceConfiguration.findOne({
+      deviceId: ack.deviceId,
+      desiredConfigVersion: job.configVersion,
+      appliedConfigVersion: job.configVersion,
+    }).lean();
+    if (!applied)
+      return { accepted: false, reason: "CONFIGURATION_NOT_APPLIED" };
   }
   const receivedAt = new Date();
   const alreadySeen = job.acknowledgements.some(
@@ -401,6 +415,49 @@ export async function processAcknowledgement(
       );
     }
   }
+
+  let activated = false;
+  if (
+    ack.stage === "COMPLETED" &&
+    ack.outcome === "SUCCESS" &&
+    ack.configVersion === job.configVersion &&
+    !isExpired
+  ) {
+    const activation = await Device.updateOne(
+      {
+        deviceId: ack.deviceId,
+        masterId: ack.masterId,
+        commissioningState: "CONFIGURING",
+        configVersion: job.configVersion,
+      },
+      {
+        $set: {
+          commissioningState: "ACTIVE",
+          // ONLINE is only asserted after the first authenticated runtime frame.
+          status: "UNKNOWN",
+          lastHealthReason: "COMMISSIONING_CONFIGURATION_VERIFIED",
+        },
+      },
+    );
+    activated = activation.modifiedCount === 1;
+    if (activated) {
+      await AuditEvent.create({
+        actorUserId: job.requestedBy,
+        action: "DEVICE_ACTIVATED_AFTER_CONFIGURATION",
+        resourceType: "DEVICE",
+        resourceId: ack.deviceId,
+        before: { commissioningState: "CONFIGURING" },
+        after: {
+          commissioningState: "ACTIVE",
+          configVersion: job.configVersion,
+          commandId: job.commandId,
+        },
+        reason: null,
+        requestId: job.commandId,
+      });
+    }
+  }
+
   await AuditEvent.create({
     actorUserId: job.requestedBy,
     action: `COMMAND_ACK_${ack.stage}`,
@@ -435,7 +492,7 @@ export async function processAcknowledgement(
       correlationId: job.commandId,
     },
   );
-  return { accepted: true, status: job.status, late: isExpired };
+  return { accepted: true, status: job.status, late: isExpired, activated };
 }
 
 export async function getDeviceConfiguration(deviceId: string) {

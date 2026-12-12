@@ -22,6 +22,7 @@ import { adoptDiscoveredDevice } from "../services/discoveredDeviceAdoptionServi
 import { Device } from "../models/Device";
 import { DeviceCredential } from "../models/DeviceCredential";
 import { DeviceClaim } from "../models/DeviceClaim";
+import { EnrollmentSession } from "../models/EnrollmentSession";
 import { AuditEvent } from "../models/AuditEvent";
 import { encryptDeviceKey, decryptDeviceKey } from "../crypto/deviceKeyEncryption";
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
@@ -338,6 +339,27 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
   }
 
   try {
+    // Validate an existing credential before changing any registry state. A bad
+    // key must never partially reset the device record.
+    let credential = await DeviceCredential.findOne({
+      deviceId,
+      keyVersion: input.keyVersion,
+    }).select("+encryptedDeviceKey");
+    if (credential) {
+      if (!["PENDING", "ACTIVE"].includes(credential.status)) {
+        throw new AppError(409, "DEVICE_CREDENTIAL_NOT_RECOVERABLE", "This credential is revoked or superseded and cannot be reactivated by original-key recovery.");
+      }
+      const storedKey = decryptDeviceKey(
+        credential.encryptedDeviceKey,
+        deviceId,
+        credential.keyVersion,
+      );
+      const matches = storedKey.length === rawKey.length && timingSafeEqual(storedKey, rawKey);
+      storedKey.fill(0);
+      if (!matches)
+        throw new AppError(409, "DEVICE_KEY_MISMATCH", "Supplied key does not match the stored credential for this key version");
+    }
+
     let device = await Device.findOne({ deviceId });
     if (device && (device.deviceRole !== "SENSING_NODE" || device.hardwareFamily !== "ESP8266"))
       throw new AppError(409, "DEVICE_ID_CONFLICT", "This ID belongs to a different hardware role or family");
@@ -379,20 +401,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
       await device.save();
     }
 
-    let credential = await DeviceCredential.findOne({
-      deviceId,
-      keyVersion: input.keyVersion,
-    }).select("+encryptedDeviceKey");
     if (credential) {
-      const storedKey = decryptDeviceKey(
-        credential.encryptedDeviceKey,
-        deviceId,
-        credential.keyVersion,
-      );
-      const matches = storedKey.length === rawKey.length && timingSafeEqual(storedKey, rawKey);
-      storedKey.fill(0);
-      if (!matches)
-        throw new AppError(409, "DEVICE_KEY_MISMATCH", "Supplied key does not match the stored credential for this key version");
       credential.status = "PENDING";
       credential.revokedAt = null;
       credential.acceptUntil = null;
@@ -447,6 +456,95 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
   } finally {
     rawKey.fill(0);
   }
+});
+
+// Reset a sensing node for re-enrollment without deleting its permanent
+// identity or encrypted device key. The key is moved back to PENDING so the
+// normal HMAC enrollment can prove possession again.
+deviceProvisioningRoutes.post("/devices/:deviceId/reset-enrollment", async (req, res) => {
+  requireHttpsInProduction(req);
+  const deviceId = z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/).parse(req.params.deviceId);
+  const { reason } = lifecycleInput.parse(req.body);
+  const now = new Date();
+  const dbSession = await Device.db.startSession();
+  let response: any;
+  try {
+    await dbSession.withTransaction(async () => {
+      const device = await Device.findOne({ deviceId }).session(dbSession);
+      if (!device) {
+        throw new AppError(404, "DEVICE_NOT_FOUND", "Device registration is missing. Use original-key recovery to restore it without changing the physical node key.");
+      }
+      if (device.deviceRole !== "SENSING_NODE" || device.hardwareFamily !== "ESP8266") {
+        throw new AppError(409, "DEVICE_RESET_UNSUPPORTED", "Only ESP8266 sensing nodes can use enrollment reset.");
+      }
+      if (device.commissioningState === "RETIRED" || device.commissioningState === "QUARANTINED") {
+        throw new AppError(409, "DEVICE_RESET_BLOCKED", "Retired or quarantined devices require the dedicated recovery process; reset will not reactivate them.");
+      }
+      const credential = await DeviceCredential.findOne({
+        deviceId,
+        status: { $in: ["ACTIVE", "PENDING"] },
+      }).sort({ keyVersion: -1 }).session(dbSession);
+      if (!credential) {
+        throw new AppError(409, "DEVICE_CREDENTIAL_MISSING", "No reusable backend credential exists. Enter the original device key to restore it; do not generate a replacement key.");
+      }
+      const before = {
+        commissioningState: device.commissioningState,
+        status: device.status,
+        masterId: device.masterId,
+        locationId: device.locationId,
+        keyVersion: credential.keyVersion,
+        credentialStatus: credential.status,
+      };
+      device.commissioningState = "UNCLAIMED";
+      device.status = "UNKNOWN";
+      device.masterId = null;
+      device.siteId = null;
+      device.buildingId = null;
+      device.floorId = null;
+      device.locationId = null;
+      device.lastSeen = null;
+      device.currentBootId = null;
+      device.currentSequence = -1;
+      device.currentBootCounter = 0;
+      device.currentUptimeMs = 0;
+      device.latestRuntimeFrame = null;
+      device.latestTelemetry = null;
+      device.latestHealth = null;
+      device.lastHealthReason = null;
+      await device.save({ session: dbSession });
+
+      // Preserve encryptedDeviceKey and keyVersion exactly.
+      credential.status = "PENDING";
+      credential.acceptUntil = null;
+      credential.rotationExpiresAt = null;
+      await credential.save({ session: dbSession });
+      await DeviceClaim.updateMany(
+        { deviceId, status: "AVAILABLE" },
+        { $set: { status: "REVOKED", consumedAt: now } },
+        { session: dbSession },
+      );
+      await EnrollmentSession.updateMany(
+        { deviceId, status: { $in: ["AUTHENTICATING", "PENDING_APPROVAL", "APPROVED"] } },
+        { $set: { status: "CANCELLED", failureCode: "ENROLLMENT_RESET", cleanupAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000) } },
+        { session: dbSession },
+      );
+      await AuditEvent.create([{
+        actorUserId: req.auth!.userId,
+        action: "DEVICE_ENROLLMENT_RESET",
+        resourceType: "DEVICE",
+        resourceId: deviceId,
+        before,
+        after: { commissioningState: "UNCLAIMED", credentialStatus: "PENDING", keyVersion: credential.keyVersion },
+        reason,
+        requestId: req.header("x-request-id") ?? null,
+      }], { session: dbSession });
+      response = { deviceId, commissioningState: "UNCLAIMED", credentialStatus: "PENDING", keyVersion: credential.keyVersion, deviceKeyPreserved: true };
+    });
+  } finally {
+    await dbSession.endSession();
+  }
+  noStore(res);
+  res.json({ data: response });
 });
 
 // Reissue a one-time claim for an already-provisioned node without changing its
