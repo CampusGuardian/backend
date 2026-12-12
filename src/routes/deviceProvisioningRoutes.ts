@@ -19,6 +19,13 @@ import {
   rotateDeviceCredential,
 } from "../services/deviceCredentialLifecycleService";
 import { adoptDiscoveredDevice } from "../services/discoveredDeviceAdoptionService";
+import { Device } from "../models/Device";
+import { DeviceCredential } from "../models/DeviceCredential";
+import { DeviceClaim } from "../models/DeviceClaim";
+import { AuditEvent } from "../models/AuditEvent";
+import { encryptDeviceKey, decryptDeviceKey } from "../crypto/deviceKeyEncryption";
+import { randomBytes, createHash } from "node:crypto";
+import { Location } from "../models/Location";
 
 export const deviceProvisioningRoutes = Router();
 deviceProvisioningRoutes.use(
@@ -247,6 +254,86 @@ deviceProvisioningRoutes.post(
     res.status(201).json({ data: result });
   },
 );
+
+
+// Prototype BLE commissioning: create a credential for the fixed, already-running
+// ESP32 Master identity. The secret is returned once and must be written to the
+// physical Master over the nearby BLE session before the app activates the record.
+deviceProvisioningRoutes.post("/masters/provision-existing", async (req, res) => {
+  requireHttpsInProduction(req);
+  const input = z.object({
+    deviceId: z.literal("CG-MASTER-00001"),
+    siteId: z.string().min(3).max(64),
+    buildingId: z.string().min(3).max(64),
+    floorId: z.string().min(3).max(64),
+    locationId: z.string().min(3).max(64),
+  }).strict().parse(req.body);
+  const location = await Location.findOne({ locationId: input.locationId, status: "ACTIVE", type: "UTILITY_AREA" }).lean();
+  if (!location || location.siteId !== input.siteId || location.buildingId !== input.buildingId || location.floorId !== input.floorId)
+    throw new AppError(422, "MASTER_LOCATION_MISMATCH", "Master utility location does not match the supplied site/building/floor");
+
+  let device = await Device.findOne({ deviceId: input.deviceId });
+  if (!device) {
+    device = await Device.create({
+      deviceId: input.deviceId, hardwareFamily: "ESP32", hardwareModel: "ESP32-DevKit-V1",
+      deviceRole: "MASTER", nodeType: "ROOM", firmwareVersion: "0.3.0", protocolVersion: "1",
+      schemaVersion: 1, capabilities: ["BLE_COMMISSIONING", "ESP_NOW_GATEWAY", "MQTT_GATEWAY"],
+      commissioningState: "UNCLAIMED", status: "UNKNOWN", masterId: null,
+      siteId: null, buildingId: null, floorId: null, locationId: null,
+    });
+  }
+  if (device.deviceRole !== "MASTER" || device.hardwareFamily !== "ESP32")
+    throw new AppError(409, "MASTER_ID_CONFLICT", "The fixed Master ID is already registered with a different hardware role/family");
+  if (device.commissioningState === "ACTIVE") {
+    res.json({ data: { deviceId: input.deviceId, alreadyActive: true } });
+    return;
+  }
+  if (!["UNCLAIMED", "CONFIGURING"].includes(device.commissioningState))
+    throw new AppError(409, "MASTER_COMMISSIONING_IN_PROGRESS", `Master is ${device.commissioningState}; inspect its current commissioning state`);
+
+  let key: Buffer;
+  let createdCredential = false;
+  const pending = await DeviceCredential.findOne({ deviceId: input.deviceId, status: "PENDING" }).select("+encryptedDeviceKey");
+  if (pending) {
+    key = decryptDeviceKey(pending.encryptedDeviceKey, input.deviceId, pending.keyVersion);
+  } else {
+    if (device.commissioningState === "CONFIGURING" || await DeviceCredential.exists({ deviceId: input.deviceId }))
+      throw new AppError(409, "MASTER_CREDENTIAL_ALREADY_EXISTS", "A non-pending Master credential exists; refusing to replace it");
+    key = randomBytes(32);
+    try {
+      const encryptedDeviceKey = encryptDeviceKey(key, input.deviceId, 1);
+      await DeviceCredential.create({ deviceId: input.deviceId, keyVersion: 1, encryptedDeviceKey, algorithm: "HMAC-SHA-256", status: "PENDING" });
+      createdCredential = true;
+      await AuditEvent.create({ actorUserId: req.auth!.userId, action: "MASTER_BLE_PROVISIONING_STARTED", resourceType: "DEVICE", resourceId: input.deviceId, before: { commissioningState: "UNCLAIMED" }, after: { keyVersion: 1, locationId: input.locationId, transport: "BLE" }, reason: "App-led nearby BLE commissioning", requestId: req.header("x-request-id") ?? null });
+    } catch (error) {
+      if (createdCredential) await DeviceCredential.deleteOne({ deviceId: input.deviceId, keyVersion: 1, status: "PENDING" }).catch(() => undefined);
+      key.fill(0); throw error;
+    }
+  }
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.status(201).json({ data: { deviceId: input.deviceId, commissioningState: device.commissioningState, provisioningBundle: { format: "campus-guardian-device-provisioning/v1", deviceId: input.deviceId, deviceKey: key.toString("base64url"), keyVersion: pending?.keyVersion ?? 1, algorithm: "HMAC-SHA-256" } } });
+  key.fill(0);
+});
+
+// Reissue a one-time claim for an already-provisioned node without changing its
+// permanent ID or device key. The claim expires; the device credential does not.
+deviceProvisioningRoutes.post("/devices/:deviceId/reissue-claim", async (req, res) => {
+  const deviceId = z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/).parse(req.params.deviceId);
+  z.object({}).strict().parse(req.body ?? {});
+  const device = await Device.findOne({ deviceId });
+  if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Device was not found");
+  if (device.deviceRole !== "SENSING_NODE" || device.commissioningState !== "UNCLAIMED")
+    throw new AppError(409, "DEVICE_NOT_CLAIMABLE", "Only an unclaimed sensing node can receive a fresh one-time claim");
+  const credential = await DeviceCredential.findOne({ deviceId, status: "PENDING" }).lean();
+  if (!credential) throw new AppError(409, "PENDING_CREDENTIAL_REQUIRED", "Node has no pending credential; do not issue a claim without its matching device key");
+  const claimSecret = randomBytes(32).toString("base64url");
+  const now = new Date(); const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  await DeviceClaim.updateMany({ deviceId, status: "AVAILABLE" }, { $set: { status: "REVOKED", consumedAt: now } });
+  await DeviceClaim.create({ deviceId, claimSecretHash: createHash("sha256").update(claimSecret, "utf8").digest("hex"), expiresAt, consumedAt: null, status: "AVAILABLE" });
+  await AuditEvent.create({ actorUserId: req.auth!.userId, action: "DEVICE_CLAIM_REISSUED", resourceType: "DEVICE", resourceId: deviceId, before: { commissioningState: device.commissioningState }, after: { expiresAt }, reason: "App-led enrollment claim reissue", requestId: req.header("x-request-id") ?? null });
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.status(201).json({ data: { deviceId, claimSecret, expiresAt: expiresAt.toISOString() } });
+});
 
 const adoptionInput = z
   .object({
