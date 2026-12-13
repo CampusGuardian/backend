@@ -41,7 +41,6 @@ function clearRefreshCookie(res: import("express").Response) {
 authRoutes.post("/login", async (req, res, next) => {
   try {
     const body = loginSchema.parse(req.body);
-    console.log(req.body)
     const result = await authenticatePassword(body.email, body.password, {
       userAgent: req.get("user-agent"),
       ipAddress: req.ip,
@@ -96,6 +95,49 @@ authRoutes.post("/logout", authenticate, async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+
+authRoutes.get("/sessions", authenticate, async (req, res, next) => {
+  try {
+    const { AuthSession } = await import("../models/AuthSession");
+    const sessions = await AuthSession.find({
+      userId: req.auth!.userId,
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+    }).select("createdAt expiresAt userAgent ipAddress").sort({ createdAt: -1 }).lean();
+    res.json({ data: sessions.map((s: any) => ({
+      sessionId: String(s._id),
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+      userAgent: s.userAgent,
+      current: String(s._id) === req.auth!.sessionId,
+    })) });
+  } catch (err) { next(err); }
+});
+
+authRoutes.delete("/sessions/:sessionId", authenticate, async (req, res, next) => {
+  try {
+    const { AuthSession } = await import("../models/AuthSession");
+    const result = await AuthSession.updateOne(
+      { _id: req.params.sessionId, userId: req.auth!.userId, revokedAt: null },
+      { $set: { revokedAt: new Date(), revokeReason: "USER_REVOKED" } },
+    );
+    if (!result.matchedCount) throw new AppError(404, "SESSION_NOT_FOUND", "Session not found");
+    res.status(204).send();
+  } catch (err) { next(err); }
+});
+
+authRoutes.post("/logout-all", authenticate, async (req, res, next) => {
+  try {
+    const { AuthSession } = await import("../models/AuthSession");
+    await AuthSession.updateMany(
+      { userId: req.auth!.userId, revokedAt: null },
+      { $set: { revokedAt: new Date(), revokeReason: "LOGOUT_ALL" } },
+    );
+    clearRefreshCookie(res);
+    res.status(204).send();
+  } catch (err) { next(err); }
 });
 
 authRoutes.get("/me", authenticate, async (req, res, next) => {

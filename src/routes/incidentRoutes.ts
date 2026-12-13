@@ -170,6 +170,7 @@ incidentRoutes.post(
 
 incidentRoutes.get("/incidents", async (req, res) => {
   const filter: any = { ...scope(req.auth!) };
+  if (req.auth!.role === "RESIDENT") filter.reporterUserId = req.auth!.userId;
   if (req.query.status)
     filter.status = z
       .enum([
@@ -197,6 +198,8 @@ incidentRoutes.get("/incidents/:incidentId", async (req, res) => {
     id.parse(req.params.incidentId),
     req.auth!,
   );
+  if (req.auth!.role === "RESIDENT" && String(incident.reporterUserId) !== req.auth!.userId)
+    throw new AppError(404, "INCIDENT_NOT_FOUND", "Incident not found");
   const tickets = await MaintenanceTicket.find({
     ticketId: { $in: incident.workOrderIds },
   }).lean();
@@ -289,6 +292,7 @@ incidentRoutes.post(
 );
 
 incidentRoutes.get("/maintenance/tickets", async (req, res) => {
+  if (req.auth!.role === "RESIDENT") throw new AppError(403, "FORBIDDEN", "Residents cannot access maintenance work orders");
   const filter: any = { ...scope(req.auth!) };
   if (req.query.status)
     filter.status = z
