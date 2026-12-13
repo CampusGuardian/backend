@@ -91,7 +91,7 @@ accountRoutes.post("/invitations/:id/verify", async (req, res) => {
   if (!invitation || invitation.status !== "PENDING_VERIFICATION" || !invitation.passwordHash)
     throw new AppError(404, "PENDING_INVITATION_NOT_FOUND", "Pending invitation not found");
   if (req.auth!.role !== "ADMIN" || !req.auth!.scope.global) {
-    if (invitation.scope.locationIds.some(id => !req.auth!.scope.locationIds.includes(id)))
+    if ((invitation.scope?.locationIds ?? []).some(id => !req.auth!.scope.locationIds.includes(id)))
       throw new AppError(403, "LOCATION_SCOPE_FORBIDDEN", "Invitation is outside your scope");
   }
   if (body.decision === "REJECT") {
