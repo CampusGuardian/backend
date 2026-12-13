@@ -83,7 +83,7 @@ registryRoutes.post("/locations", async (req, res) => {
   const location = await createLocation(
     locationInput.parse(req.body),
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.status(201).json({ data: location });
 });
@@ -121,7 +121,7 @@ registryRoutes.post("/devices", async (req, res) => {
   const device = await createDevice(
     input,
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.status(201).json({ data: device });
 });
@@ -131,7 +131,7 @@ registryRoutes.patch("/devices/:deviceId", async (req, res) => {
     nodeType: z.enum(["ROOM", "WATER"]).optional(),
     locationId: id.nullable().optional(),
   }).strict().refine(value => Object.keys(value).length > 0, "At least one field is required").parse(req.body ?? {});
-  const device = await updateDeviceDetails(deviceId, body, req.auth!.userId, req.header("x-request-id") ?? undefined);
+  const device = await updateDeviceDetails(deviceId, body, req.auth!.userId, req.requestId);
   res.json({ data: device });
 });
 registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
@@ -153,7 +153,7 @@ registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
     action,
     req.auth!.userId,
     body,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.json({ data: device });
 });
@@ -180,7 +180,7 @@ registryRoutes.post("/devices/:deviceId/restore", async (req, res) => {
     deviceId,
     req.auth!.userId,
     reason,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.json({ data: device });
 });

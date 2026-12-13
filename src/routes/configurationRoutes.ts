@@ -61,7 +61,7 @@ configurationRoutes.post(
     const deviceId = deviceIdSchema.parse(req.params.deviceId);
     const device = await scopedDevice(deviceId, req.auth!);
     const body = createConfigurationJobSchema.parse(req.body);
-    const requestId = req.header("x-request-id") ?? undefined;
+    const requestId = req.requestId;
     const result = await createConfigurationJob({
       deviceId,
       ...body,

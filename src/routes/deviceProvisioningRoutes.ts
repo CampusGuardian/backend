@@ -89,7 +89,7 @@ deviceProvisioningRoutes.post("/devices/provision", async (req, res) => {
   const result = await provisionDevice(
     input,
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
 
   // This is a one-time provisioning response for a trusted USB/serial utility,
@@ -138,7 +138,7 @@ deviceProvisioningRoutes.post(
       },
       deviceId,
       req.auth!.userId,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
 
     noStore(res);
@@ -186,7 +186,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/revoke", async (req, res) => {
     deviceId,
     req.auth!.userId,
     reason,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.json({ data: result });
 });
@@ -206,7 +206,7 @@ deviceProvisioningRoutes.post(
       deviceId,
       req.auth!.userId,
       reason,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     noStore(res);
     res.json({ data: result });
@@ -228,7 +228,7 @@ deviceProvisioningRoutes.post(
       deviceId,
       req.auth!.userId,
       reason,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     res.json({ data: result });
   },
@@ -249,7 +249,7 @@ deviceProvisioningRoutes.post(
       deviceId,
       req.auth!.userId,
       reason,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     noStore(res);
     res.status(201).json({ data: result });
@@ -378,7 +378,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/recover-missing-key", async (r
       before: null,
       after: { keyVersion, credentialStatus: "PENDING", masterId: input.masterId, locationId: input.locationId },
       reason: "Admin initiated new-key recovery after backend credential deletion",
-      requestId: req.header("x-request-id") ?? null,
+      requestId: req.requestId ?? null,
     });
 
     noStore(res);
@@ -435,7 +435,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/recover-missing-key/confirm", 
     before: { keyVersion: input.keyVersion, credentialStatus: "PENDING" },
     after: { keyVersion: input.keyVersion, credentialStatus: "ACTIVE" },
     reason: "Master confirmed node EEPROM provisioning acknowledgement",
-    requestId: req.header("x-request-id") ?? null,
+    requestId: req.requestId ?? null,
   });
   res.json({ data: { deviceId, keyVersion: input.keyVersion, credentialStatus: "ACTIVE" } });
 });
@@ -489,7 +489,7 @@ deviceProvisioningRoutes.post("/masters/provision-existing", async (req, res) =>
       const encryptedDeviceKey = encryptDeviceKey(key, input.deviceId, 1);
       await DeviceCredential.create({ deviceId: input.deviceId, keyVersion: 1, encryptedDeviceKey, algorithm: "HMAC-SHA-256", status: "PENDING" });
       createdCredential = true;
-      await AuditEvent.create({ actorUserId: req.auth!.userId, action: "MASTER_BLE_PROVISIONING_STARTED", resourceType: "DEVICE", resourceId: input.deviceId, before: { commissioningState: "UNCLAIMED" }, after: { keyVersion: 1, locationId: input.locationId, transport: "BLE" }, reason: "App-led nearby BLE commissioning", requestId: req.header("x-request-id") ?? null });
+      await AuditEvent.create({ actorUserId: req.auth!.userId, action: "MASTER_BLE_PROVISIONING_STARTED", resourceType: "DEVICE", resourceId: input.deviceId, before: { commissioningState: "UNCLAIMED" }, after: { keyVersion: 1, locationId: input.locationId, transport: "BLE" }, reason: "App-led nearby BLE commissioning", requestId: req.requestId ?? null });
     } catch (error) {
       if (createdCredential) await DeviceCredential.deleteOne({ deviceId: input.deviceId, keyVersion: 1, status: "PENDING" }).catch(() => undefined);
       key.fill(0); throw error;
@@ -631,7 +631,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
       before: null,
       after: { commissioningState: "UNCLAIMED", keyVersion: input.keyVersion, credentialStatus: "PENDING" },
       reason: "Expo prototype recovery using original physical device key",
-      requestId: req.header("x-request-id") ?? null,
+      requestId: req.requestId ?? null,
     });
 
     noStore(res);
@@ -727,7 +727,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/reset-enrollment", async (req,
         before,
         after: { commissioningState: "UNCLAIMED", credentialStatus: "PENDING", keyVersion: credential.keyVersion },
         reason,
-        requestId: req.header("x-request-id") ?? null,
+        requestId: req.requestId ?? null,
       }], { session: dbSession });
       response = { deviceId, commissioningState: "UNCLAIMED", credentialStatus: "PENDING", keyVersion: credential.keyVersion, deviceKeyPreserved: true };
     });
@@ -753,7 +753,7 @@ deviceProvisioningRoutes.post("/devices/:deviceId/reissue-claim", async (req, re
   const now = new Date(); const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   await DeviceClaim.updateMany({ deviceId, status: "AVAILABLE" }, { $set: { status: "REVOKED", consumedAt: now } });
   await DeviceClaim.create({ deviceId, claimSecretHash: createHash("sha256").update(claimSecret, "utf8").digest("hex"), expiresAt, consumedAt: null, status: "AVAILABLE" });
-  await AuditEvent.create({ actorUserId: req.auth!.userId, action: "DEVICE_CLAIM_REISSUED", resourceType: "DEVICE", resourceId: deviceId, before: { commissioningState: device.commissioningState }, after: { expiresAt }, reason: "App-led enrollment claim reissue", requestId: req.header("x-request-id") ?? null });
+  await AuditEvent.create({ actorUserId: req.auth!.userId, action: "DEVICE_CLAIM_REISSUED", resourceType: "DEVICE", resourceId: deviceId, before: { commissioningState: device.commissioningState }, after: { expiresAt }, reason: "App-led enrollment claim reissue", requestId: req.requestId ?? null });
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.status(201).json({ data: { deviceId, claimSecret, expiresAt: expiresAt.toISOString() } });
 });
@@ -779,7 +779,7 @@ deviceProvisioningRoutes.post(
       deviceId,
       req.auth!.userId,
       reason,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     noStore(res);
     res.status(201).json({ data: result });

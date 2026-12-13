@@ -23,11 +23,14 @@ import { mqttSecurityRoutes } from "./routes/mqttSecurityRoutes";
 import { demoRoutes } from "./routes/demoRoutes";
 import type { Request } from "express";
 import { isMqttConnected } from "./services/mqttService";
+import { requestContext } from "./middleware/requestContext";
+import mongoose from "mongoose";
 
 export const app = express();
 
 app.disable("x-powered-by");
 app.use(helmet());
+app.use(requestContext);
 app.use(cors({ origin: corsOrigins, credentials: true }));
 app.use(
   express.json({
@@ -38,18 +41,21 @@ app.use(
   }),
 );
 app.use(cookieParser());
-app.use(pinoHttp({ logger }));
+app.use(pinoHttp({ logger, genReqId: (req) => (req as Request).requestId ?? "unknown" }));
 
 app.get("/health", (_req, res) => res.json({ status: "ok" }));
+app.get("/health/live", (_req, res) => res.status(200).json({ status: "alive" }));
 app.get("/ready", async (_req, res) => {
-  const mongoose = await import("mongoose");
-  const mongoReady = mongoose.default.connection.readyState === 1;
+  const mongoReady = mongoose.connection.readyState === 1;
   const mqttReady = isMqttConnected();
   const ready = mongoReady && mqttReady;
   res.status(ready ? 200 : 503).json({
     status: ready ? "ready" : "not_ready",
-    mongo: mongoReady ? "connected" : "disconnected",
-    mqtt: mqttReady ? "connected" : "disconnected",
+    checks: {
+      mongo: mongoReady ? "connected" : "disconnected",
+      mqtt: mqttReady ? "connected" : "disconnected",
+    },
+    timestamp: new Date().toISOString(),
   });
 });
 

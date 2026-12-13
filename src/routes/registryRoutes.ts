@@ -95,7 +95,7 @@ registryRoutes.post("/locations", async (req, res) => {
   const location = await createLocation(
     locationInput.parse(req.body),
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.status(201).json({ data: location });
 });
@@ -133,7 +133,7 @@ registryRoutes.post("/devices", async (req, res) => {
   const device = await createDevice(
     input,
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.status(201).json({ data: device });
 });
@@ -156,7 +156,7 @@ registryRoutes.post("/devices/:deviceId/:action", async (req, res) => {
     action,
     req.auth!.userId,
     body,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.json({ data: device });
 });
@@ -238,7 +238,7 @@ registryRoutes.post("/devices/:deviceId/purge", async (req, res) => {
         before: { deviceRole: device.deviceRole, hardwareFamily: device.hardwareFamily, commissioningState: device.commissioningState, status: device.status },
         after: null,
         reason: body.reason,
-        requestId: req.header("x-request-id") ?? null,
+        requestId: req.requestId ?? null,
         occurredAt: new Date(),
       }], { session });
     });

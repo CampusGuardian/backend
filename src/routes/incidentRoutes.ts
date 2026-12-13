@@ -129,7 +129,7 @@ incidentRoutes.post("/reports", async (req, res) => {
   const result = await createIncident(
     { ...body, source: "MANUAL_REPORT", deduplicationKey: null },
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res
     .status(result.duplicate ? 200 : 201)
@@ -162,7 +162,7 @@ incidentRoutes.post(
     const result = await createIncident(
       { ...body, source: "STAFF_CREATED" },
       req.auth!.userId,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     res.status(201).json({ data: result.incident });
   },
@@ -268,7 +268,7 @@ incidentRoutes.post(
       action,
       req.auth!.userId,
       body,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     res.json({ data: incident });
   },
@@ -285,7 +285,7 @@ incidentRoutes.post(
       incidentId,
       { ...body, dueAt: body.dueAt ? new Date(body.dueAt) : null },
       req.auth!.userId,
-      req.header("x-request-id") ?? undefined,
+      req.requestId,
     );
     res.status(201).json({ data: ticket });
   },
@@ -355,7 +355,7 @@ incidentRoutes.post(
         req.auth!.userId,
         body.text,
         body.kind,
-        req.header("x-request-id") ?? undefined,
+        req.requestId,
       ),
     });
   },
@@ -424,7 +424,7 @@ incidentRoutes.post(
         action,
         req.auth!.userId,
         body,
-        req.header("x-request-id") ?? undefined,
+        req.requestId,
       ),
     });
   },

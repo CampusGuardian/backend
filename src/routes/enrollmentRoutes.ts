@@ -92,7 +92,7 @@ enrollmentRoutes.post("/sessions", async (req, res) => {
   const result = await startEnrollment(
     startSchema.parse(req.body),
     req.auth!.userId,
-    req.header("x-request-id") ?? undefined,
+    req.requestId,
   );
   res.setHeader("Cache-Control", "no-store");
   try {

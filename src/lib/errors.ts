@@ -36,15 +36,14 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
     return;
   }
   logger.error(
-    { err, path: req.path, method: req.method },
+    { err, path: req.path, method: req.method, requestId: req.requestId },
     "Unhandled request error",
   );
-  res
-    .status(500)
-    .json({
-      error: {
-        code: "INTERNAL_ERROR",
-        message: "An unexpected error occurred",
-      },
-    });
+  res.status(500).json({
+    error: {
+      code: "INTERNAL_ERROR",
+      message: "An unexpected error occurred",
+      requestId: req.requestId ?? null,
+    },
+  });
 };

@@ -23,6 +23,10 @@ import { EnrollmentMqttReceipt } from "./models/EnrollmentMqttReceipt";
 import { DeviceRuntimeFrame } from "./models/DeviceRuntimeFrame";
 import { MasterBrokerCredential } from "./models/MasterBrokerCredential";
 import { retryPendingCommands } from "./services/commandService";
+import { AuditEvent } from "./models/AuditEvent";
+import { Notification } from "./models/Notification";
+import { AuthSession } from "./models/AuthSession";
+import { AccountInvitation } from "./models/AccountInvitation";
 
 async function main() {
   await mongoose.connect(env.MONGODB_URI);
@@ -45,8 +49,12 @@ async function main() {
     CommandJob.init(),
     Incident.init(),
     MaintenanceTicket.init(),
+    AuditEvent.init(),
+    Notification.init(),
+    AuthSession.init(),
+    AccountInvitation.init(),
   ]);
-  logger.info("Core device and telemetry indexes ready");
+  logger.info("Core, audit, account and notification indexes ready");
   startMqtt();
   const commandTimer = setInterval(() => {
     void retryPendingCommands().catch((err) =>

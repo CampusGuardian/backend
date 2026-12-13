@@ -25,7 +25,7 @@ const proofSchema = z.object({
 internalEnrollmentRoutes.post("/enrollment/:sessionId/proof", async (req, res) => {
   const sessionId = z.string().uuid().parse(req.params.sessionId);
   const input = proofSchema.parse(req.body);
-  const result = await submitDeviceProof(sessionId, req.master!.deviceId, input, req.header("x-request-id") ?? undefined);
+  const result = await submitDeviceProof(sessionId, req.master!.deviceId, input, req.requestId);
   res.setHeader("Cache-Control", "no-store");
   res.json({ data: result });
 });
