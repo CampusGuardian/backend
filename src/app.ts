@@ -11,6 +11,8 @@ import { logger } from "./lib/logger";
 import { errorHandler, notFound } from "./lib/errors";
 import { deviceRoutes } from "./routes/deviceRoutes";
 import { authRoutes } from "./routes/authRoutes";
+import { accountRoutes } from "./routes/accountRoutes";
+import { notificationRoutes } from "./routes/notificationRoutes";
 import { registryRoutes } from "./routes/registryRoutes";
 import { configurationRoutes } from "./routes/configurationRoutes";
 import { incidentRoutes } from "./routes/incidentRoutes";
@@ -109,6 +111,12 @@ app.use(
   internalEnrollmentRoutes,
 );
 app.use(`${env.API_PREFIX}/demo`, demoRoutes);
+app.use(
+  `${env.API_PREFIX}/accounts`,
+  rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }),
+  accountRoutes,
+);
+app.use(`${env.API_PREFIX}/notifications`, notificationRoutes);
 app.use(`${env.API_PREFIX}/devices`, deviceRoutes);
 app.use(`${env.API_PREFIX}/registry`, registryRoutes);
 app.use(`${env.API_PREFIX}`, configurationRoutes);

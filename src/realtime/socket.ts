@@ -82,6 +82,8 @@ export function initializeRealtime(httpServer: HttpServer) {
 
   io.on("connection", (rawSocket) => {
     const socket = rawSocket as ClientSocket;
+    // Private room: only this authenticated principal receives personal notifications.
+    void socket.join(`user:${socket.data.auth!.userId}`);
     // Re-check the database-backed session and current role/scope periodically.
     const authTimer = setInterval(async () => {
       try {

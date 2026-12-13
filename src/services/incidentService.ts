@@ -5,6 +5,7 @@ import { AuditEvent } from "../models/AuditEvent";
 import { User } from "../models/User";
 import { AppError } from "../lib/errors";
 import { publishRealtimeEvent } from "../realtime/events";
+import { notifyIncidentCreated, notifyIncidentUpdated, notifyWorkOrderCreated, notifyWorkOrderUpdated } from "./notificationService";
 
 const incidentTransitions: Record<string, string[]> = {
   acknowledge: ["OPEN", "REOPENED"],
@@ -45,6 +46,18 @@ async function audit(
     reason: reason ?? null,
     requestId: requestId ?? null,
   });
+}
+
+
+function assigneeHasLocationScope(user: any, resource: any) {
+  if (user.role === "ADMIN" && user.scope?.global === true) return true;
+  const scope = user.scope ?? {};
+  return Boolean(
+    scope.locationIds?.includes(resource.locationId) ||
+    (resource.siteId && scope.siteIds?.includes(resource.siteId)) ||
+    (resource.buildingId && scope.buildingIds?.includes(resource.buildingId)) ||
+    (resource.floorId && scope.floorIds?.includes(resource.floorId))
+  );
 }
 
 export function canTransitionIncident(action: string, state: string) {
@@ -100,6 +113,7 @@ export async function createIncident(
     undefined,
     requestId,
   );
+  await notifyIncidentCreated(incident, actorUserId);
   publishRealtimeEvent(
     "incident.created",
     {
@@ -143,11 +157,11 @@ export async function transitionIncident(
       status: "ACTIVE",
       role: { $in: ["MAINTENANCE_WORKER", "MANAGER", "ADMIN"] },
     });
-    if (!assignee)
+    if (!assignee || !assigneeHasLocationScope(assignee, incident))
       throw new AppError(
         422,
         "INVALID_ASSIGNEE",
-        "Assignee must be an active maintenance worker or manager",
+        "Assignee must be active and authorized for this incident location",
       );
     incident.assignedTo = assignee._id;
     incident.status = "ASSIGNED";
@@ -203,6 +217,7 @@ export async function transitionIncident(
     body.reason,
     requestId,
   );
+  await notifyIncidentUpdated(incident, actorUserId, action);
   publishRealtimeEvent(
     "incident.updated",
     {
@@ -269,6 +284,7 @@ export async function createTicket(
     undefined,
     requestId,
   );
+  await notifyWorkOrderCreated(ticket, incident, actorUserId);
   publishRealtimeEvent(
     "ticket.updated",
     {
@@ -313,11 +329,11 @@ export async function transitionTicket(
       status: "ACTIVE",
       role: "MAINTENANCE_WORKER",
     });
-    if (!assignee)
+    if (!assignee || !assigneeHasLocationScope(assignee, ticket))
       throw new AppError(
         422,
         "INVALID_ASSIGNEE",
-        "Assignee must be an active maintenance worker",
+        "Assignee must be active and authorized for this work-order location",
       );
     ticket.assignedTo = assignee._id;
     ticket.status = "ASSIGNED";
@@ -384,6 +400,7 @@ export async function transitionTicket(
     body.reason,
     requestId,
   );
+  await notifyWorkOrderUpdated(ticket, actorUserId, action);
   publishRealtimeEvent(
     "ticket.updated",
     {

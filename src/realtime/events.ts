@@ -8,7 +8,8 @@ export type RealtimeEventType =
   | "incident.created"
   | "incident.updated"
   | "ticket.updated"
-  | "configuration.updated";
+  | "configuration.updated"
+  | "notification.created";
 
 export type RealtimeEvent<T = unknown> = {
   schemaVersion: 1;
@@ -46,4 +47,15 @@ export function publishRealtimeEvent<T>(
   if (targets.locationId) rooms.add(`location:${targets.locationId}`);
   if (targets.deviceId) rooms.add(`device:${targets.deviceId}`);
   for (const room of rooms) io.to(room).emit(eventType, event);
+}
+
+
+export function publishUserNotification(userId: string, data: unknown) {
+  if (!io || !userId) return;
+  const event: RealtimeEvent = {
+    schemaVersion: 1, eventId: crypto.randomUUID(),
+    eventType: "notification.created", occurredAt: new Date().toISOString(),
+    correlationId: null, data,
+  };
+  io.to(`user:${userId}`).emit("notification.created", event);
 }
