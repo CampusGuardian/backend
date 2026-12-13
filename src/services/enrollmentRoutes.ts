@@ -71,6 +71,14 @@ async function dispatchChallenge(sessionId: string) {
     expiresAt: challenge.expiresAt.toISOString(),
     expiresAtUnixMs: challenge.expiresAt.getTime(),
   };
+  logger.info({
+    sessionId: envelope.sessionId,
+    deviceId: envelope.deviceId,
+    masterId: envelope.masterId,
+    keyVersion: envelope.keyVersion,
+    protocolVersion: envelope.protocolVersion,
+    messageId: envelope.messageId,
+  }, "Enrollment challenge dispatched to Master MQTT topic");
   await publishEnrollmentChallenge(master, envelope);
   return {
     messageId: envelope.messageId,

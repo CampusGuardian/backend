@@ -146,12 +146,11 @@ export async function provisionDeviceWithExistingId(
   actorUserId: string,
   requestId?: string,
 ) {
-  if (input.hardwareFamily !== "ESP8266" ||
-      input.deviceRole !== "SENSING_NODE") {
+  if (input.deviceRole !== "SENSING_NODE") {
     throw new AppError(
       422,
       "INVALID_EXISTING_ID_DEVICE_TYPE",
-      "Existing pending IDs are accepted only for ESP8266 sensing nodes",
+      "Existing firmware-generated IDs can only be provisioned as sensing nodes",
     );
   }
 
@@ -212,7 +211,7 @@ export async function provisionDeviceWithExistingId(
     await Device.create({
       deviceId,
       hardwareFamily: input.hardwareFamily,
-      hardwareModel: input.hardwareModel ?? "NodeMCU-ESP8266",
+      hardwareModel: input.hardwareModel ?? (input.hardwareFamily === "ESP8266" ? "NodeMCU-ESP8266" : input.hardwareFamily === "ESP32" ? "ESP32-DevKit-V1" : "ESP32-C3-SuperMini"),
       deviceRole: "SENSING_NODE",
       nodeType: input.nodeType,
       firmwareVersion: input.firmwareVersion ?? null,
@@ -256,7 +255,7 @@ export async function provisionDeviceWithExistingId(
       after: {
         deviceId,
         hardwareFamily: input.hardwareFamily,
-        hardwareModel: input.hardwareModel ?? "NodeMCU-ESP8266",
+        hardwareModel: input.hardwareModel ?? (input.hardwareFamily === "ESP8266" ? "NodeMCU-ESP8266" : input.hardwareFamily === "ESP32" ? "ESP32-DevKit-V1" : "ESP32-C3-SuperMini"),
         deviceRole: "SENSING_NODE",
         nodeType: input.nodeType,
         credentialKeyVersion: keyVersion,

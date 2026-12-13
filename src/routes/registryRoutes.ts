@@ -15,6 +15,20 @@ import {
 } from "../services/registryService";
 import { AuditEvent } from "../models/AuditEvent";
 import { sensorCapabilitySchema } from "../contracts/telemetry";
+import mongoose from "mongoose";
+import { DeviceCredential } from "../models/DeviceCredential";
+import { DeviceClaim } from "../models/DeviceClaim";
+import { DeviceConfiguration } from "../models/DeviceConfiguration";
+import { DeviceHealthEvent } from "../models/DeviceHealthEvent";
+import { DeviceRuntimeFrame } from "../models/DeviceRuntimeFrame";
+import { EnrollmentRecord } from "../models/EnrollmentRecord";
+import { EnrollmentSession } from "../models/EnrollmentSession";
+import { EnrollmentMqttReceipt } from "../models/EnrollmentMqttReceipt";
+import { CommandJob } from "../models/CommandJob";
+import { Telemetry } from "../models/Telemetry";
+import { DemoTelemetry } from "../models/DemoTelemetry";
+import { Incident } from "../models/Incident";
+import { MaintenanceTicket } from "../models/MaintenanceTicket";
 
 export const registryRoutes = Router();
 registryRoutes.use(authenticate, requireRoles("ADMIN"), requireGlobalAdmin);
@@ -158,4 +172,81 @@ registryRoutes.get("/devices/:deviceId/audit", async (req, res) => {
     .limit(100)
     .lean();
   res.json({ data: events });
+});
+
+
+/** Permanently remove a reusable, unassigned sensing node and all device-scoped data. */
+registryRoutes.post("/devices/:deviceId/purge", async (req, res) => {
+  const deviceId = id.parse(req.params.deviceId);
+  const body = z.object({
+    confirmDeviceId: z.string().min(3).max(64),
+    reason: z.string().trim().min(8).max(500),
+  }).strict().parse(req.body ?? {});
+  if (body.confirmDeviceId !== deviceId) {
+    throw new AppError(400, "DEVICE_ID_CONFIRMATION_MISMATCH", "Type the exact device ID to confirm permanent deletion");
+  }
+  const device = await Device.findOne({ deviceId }).lean();
+  if (!device) throw new AppError(404, "DEVICE_NOT_FOUND", "Device not found");
+  if (device.deviceRole !== "SENSING_NODE") {
+    throw new AppError(409, "MASTER_PURGE_BLOCKED", "Master devices cannot be permanently purged through node cleanup");
+  }
+  if (device.masterId) {
+    throw new AppError(409, "DEVICE_STILL_ASSIGNED", "Unassign the node from its Master before permanent deletion");
+  }
+  if (!["UNCLAIMED", "RETIRED"].includes(device.commissioningState)) {
+    throw new AppError(409, "DEVICE_NOT_PURGEABLE", "Only UNCLAIMED or RETIRED nodes with no Master assignment can be purged");
+  }
+
+  const session = await mongoose.startSession();
+  const deleted: Record<string, number> = {};
+  try {
+    await session.withTransaction(async () => {
+      const current = await Device.findOne({ deviceId }).session(session).lean();
+      if (!current) throw new AppError(404, "DEVICE_NOT_FOUND", "Device not found");
+      if (current.deviceRole !== "SENSING_NODE" || current.masterId ||
+          !["UNCLAIMED", "RETIRED"].includes(current.commissioningState)) {
+        throw new AppError(409, "DEVICE_STATE_CHANGED", "Device became assigned or commissioned; purge was cancelled");
+      }
+      const incidentRows = await Incident.find({ deviceId }, { incidentId: 1 }).session(session).lean();
+      const incidentIds = incidentRows.map((row) => row.incidentId);
+      const purge = async (name: string, operation: Promise<{ deletedCount?: number | null }>) => {
+        const result = await operation;
+        deleted[name] = result.deletedCount ?? 0;
+      };
+      await purge("maintenanceTicketsByDevice", MaintenanceTicket.deleteMany({ deviceId }).session(session));
+      if (incidentIds.length) await purge("maintenanceTicketsByIncident", MaintenanceTicket.deleteMany({ incidentId: { $in: incidentIds } }).session(session));
+      await purge("incidents", Incident.deleteMany({ deviceId }).session(session));
+      await purge("deviceCredentials", DeviceCredential.deleteMany({ deviceId }).session(session));
+      await purge("deviceClaims", DeviceClaim.deleteMany({ deviceId }).session(session));
+      await purge("deviceConfigurations", DeviceConfiguration.deleteMany({ deviceId }).session(session));
+      await purge("deviceHealthEvents", DeviceHealthEvent.deleteMany({ deviceId }).session(session));
+      await purge("deviceRuntimeFrames", DeviceRuntimeFrame.deleteMany({ deviceId }).session(session));
+      await purge("enrollmentRecords", EnrollmentRecord.deleteMany({ deviceId }).session(session));
+      await purge("enrollmentSessions", EnrollmentSession.deleteMany({ deviceId }).session(session));
+      await purge("enrollmentMqttReceipts", EnrollmentMqttReceipt.deleteMany({ deviceId }).session(session));
+      await purge("commandJobs", CommandJob.deleteMany({ targetDeviceId: deviceId }).session(session));
+      await purge("telemetry", Telemetry.deleteMany({ deviceId }).session(session));
+      await purge("demoTelemetry", DemoTelemetry.deleteMany({ deviceId }).session(session));
+      await purge("deviceAuditEvents", AuditEvent.deleteMany({ resourceType: "DEVICE", resourceId: deviceId }).session(session));
+      await purge("device", Device.deleteOne({ deviceId }).session(session));
+      // Keep one metadata-only tombstone in the same transaction as the purge.
+      await AuditEvent.create([{
+        actorUserId: req.auth!.userId,
+        action: "DEVICE_PERMANENTLY_PURGED",
+        resourceType: "DEVICE",
+        resourceId: deviceId,
+        before: { deviceRole: device.deviceRole, hardwareFamily: device.hardwareFamily, commissioningState: device.commissioningState, status: device.status },
+        after: null,
+        reason: body.reason,
+        requestId: req.header("x-request-id") ?? null,
+        occurredAt: new Date(),
+      }], { session });
+    });
+    res.json({ data: {
+      deviceId, purged: true, reusable: true, deleted,
+      note: "Database records were removed. Physical EEPROM/flash was not erased; reset or reprovision the board before authenticating with a newly issued credential.",
+    }});
+  } finally {
+    await session.endSession();
+  }
 });

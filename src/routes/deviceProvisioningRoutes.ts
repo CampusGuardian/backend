@@ -112,6 +112,7 @@ deviceProvisioningRoutes.post("/devices/provision", async (req, res) => {
 const existingProvisionInput = z
   .object({
     deviceId: z.string().regex(/^CG-PEND-[A-Z0-9]{8,32}$/),
+    hardwareFamily: z.enum(["ESP8266", "ESP32", "ESP32_C3"]),
     hardwareModel: z.string().trim().max(100).optional(),
     nodeType: z.enum(["ROOM", "WATER"]),
     firmwareVersion: z.string().max(40).nullable().optional(),
@@ -133,7 +134,6 @@ deviceProvisioningRoutes.post(
     const result = await provisionDeviceWithExistingId(
       {
         ...deviceInput,
-        hardwareFamily: "ESP8266",
         deviceRole: "SENSING_NODE",
       },
       deviceId,
@@ -509,6 +509,8 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
   const input = z.object({
     deviceKey: z.string().trim().min(43).max(64),
     keyVersion: z.number().int().min(1).max(255).default(1),
+    hardwareFamily: z.enum(["ESP8266", "ESP32", "ESP32_C3"]).optional(),
+    hardwareModel: z.string().trim().max(100).optional(),
     nodeType: z.enum(["ROOM", "WATER"]),
   }).strict().parse(req.body);
 
@@ -545,16 +547,21 @@ deviceProvisioningRoutes.post("/devices/:deviceId/restore-original-key", async (
     }
 
     let device = await Device.findOne({ deviceId });
-    if (device && (device.deviceRole !== "SENSING_NODE" || device.hardwareFamily !== "ESP8266"))
-      throw new AppError(409, "DEVICE_ID_CONFLICT", "This ID belongs to a different hardware role or family");
+    const resolvedHardwareFamily = device?.hardwareFamily ?? input.hardwareFamily;
+    if (device && device.deviceRole !== "SENSING_NODE")
+      throw new AppError(409, "DEVICE_ID_CONFLICT", "This ID belongs to a non-sensing device");
+    if (!resolvedHardwareFamily)
+      throw new AppError(422, "HARDWARE_FAMILY_REQUIRED", "Select ESP8266, ESP32 or ESP32-C3 when restoring a missing device record");
+    if (device && input.hardwareFamily && device.hardwareFamily !== input.hardwareFamily)
+      throw new AppError(409, "HARDWARE_FAMILY_MISMATCH", "Selected hardware family does not match the registered device");
     if (device && !["UNCLAIMED", "RETIRED"].includes(device.commissioningState))
       throw new AppError(409, "DEVICE_STATE_CONFLICT", `Cannot recover original key while device is ${device.commissioningState}`);
 
     if (!device) {
       device = await Device.create({
         deviceId,
-        hardwareFamily: "ESP8266",
-        hardwareModel: "NodeMCU-ESP8266",
+        hardwareFamily: resolvedHardwareFamily,
+        hardwareModel: input.hardwareModel ?? (resolvedHardwareFamily === "ESP8266" ? "NodeMCU-ESP8266" : resolvedHardwareFamily === "ESP32" ? "ESP32-DevKit-V1" : "ESP32-C3-SuperMini"),
         deviceRole: "SENSING_NODE",
         nodeType: input.nodeType,
         schemaVersion: 1,
@@ -658,8 +665,8 @@ deviceProvisioningRoutes.post("/devices/:deviceId/reset-enrollment", async (req,
       if (!device) {
         throw new AppError(404, "DEVICE_NOT_FOUND", "Device registration is missing. Use original-key recovery to restore it without changing the physical node key.");
       }
-      if (device.deviceRole !== "SENSING_NODE" || device.hardwareFamily !== "ESP8266") {
-        throw new AppError(409, "DEVICE_RESET_UNSUPPORTED", "Only ESP8266 sensing nodes can use enrollment reset.");
+      if (device.deviceRole !== "SENSING_NODE" || !["ESP8266", "ESP32", "ESP32_C3"].includes(device.hardwareFamily)) {
+        throw new AppError(409, "DEVICE_RESET_UNSUPPORTED", "Enrollment reset is supported only for registered ESP8266, ESP32 and ESP32-C3 sensing nodes.");
       }
       if (device.commissioningState === "RETIRED" || device.commissioningState === "QUARANTINED") {
         throw new AppError(409, "DEVICE_RESET_BLOCKED", "Retired or quarantined devices require the dedicated recovery process; reset will not reactivate them.");
