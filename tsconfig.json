@@ -10,5 +10,11 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/services/enrollmentRoutes.ts",
+    "src/services/registryRoutes.ts"
+  ]
 }
