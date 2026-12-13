@@ -4,6 +4,7 @@ import { Device } from "../models/Device";
 import { Telemetry } from "../models/Telemetry";
 import { DeviceRuntimeFrame } from "../models/DeviceRuntimeFrame";
 import { DeviceHealthEvent } from "../models/DeviceHealthEvent";
+import { Location } from "../models/Location";
 import { AppError } from "../lib/errors";
 import { authenticate, deviceScopeFilter } from "../middleware/authenticate";
 
@@ -42,6 +43,19 @@ deviceRoutes.get("/", async (req, res) => {
     .limit(200)
     .lean();
   res.json({ data: devices });
+});
+
+// Scope-filtered location catalogue for resident, worker and manager views.
+// Global admins also receive the complete active location hierarchy.
+deviceRoutes.get("/locations", async (req, res) => {
+  const locations = await Location.find({
+    status: "ACTIVE",
+    ...deviceScopeFilter(req.auth!),
+  })
+    .sort({ path: 1 })
+    .limit(500)
+    .lean();
+  res.json({ data: locations });
 });
 
 deviceRoutes.get("/:deviceId", async (req, res) => {
