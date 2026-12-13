@@ -14,7 +14,8 @@
     "smoke": "node scripts/smoke-test.mjs",
     "mqtt:certs": "sh scripts/generate-hivemq-dev-certs.sh",
     "migrate:credential-index": "node scripts/migrate-device-credential-index.mjs",
-    "verify:phase10": "node scripts/verify-phase10-contracts.mjs"
+    "verify:phase10": "node scripts/verify-phase10-contracts.mjs",
+    "preflight:deploy": "node scripts/deployment-preflight.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
