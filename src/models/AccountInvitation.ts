@@ -14,7 +14,7 @@ const accountInvitationSchema = new Schema({
   tokenHash: { type: String, required: true, select: false },
   passwordHash: { type: String, default: null, select: false },
   status: { type: String, enum: ["INVITED", "PENDING_VERIFICATION", "APPROVED", "REJECTED", "EXPIRED", "ACCEPTED"], default: "INVITED", index: true },
-  expiresAt: { type: Date, required: true, index: true },
+  expiresAt: { type: Date, required: true },
   createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   verifiedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   verifiedAt: { type: Date, default: null },

@@ -10,7 +10,7 @@ const authSessionSchema = new Schema(
     },
     refreshTokenHash: { type: String, required: true, select: false },
     usedRefreshTokenHashes: { type: [String], default: [], select: false },
-    expiresAt: { type: Date, required: true, index: true },
+    expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null, index: true },
     revokeReason: { type: String, default: null },
     userAgent: { type: String, default: null },
